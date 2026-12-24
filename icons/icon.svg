@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Workout Tracker</title>
+  <defs>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#12966a"/>
+      <stop offset="1" stop-color="#086544"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#green)"/>
+  <g fill="#ffffff">
+    <rect x="64" y="244" width="384" height="24" rx="12"/>
+    <rect x="92" y="196" width="32" height="120" rx="12"/>
+    <rect x="132" y="156" width="44" height="200" rx="14"/>
+    <rect x="336" y="156" width="44" height="200" rx="14"/>
+    <rect x="388" y="196" width="32" height="120" rx="12"/>
+  </g>
+</svg>

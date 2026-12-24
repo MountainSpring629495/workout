@@ -1,0 +1,308 @@
+/**
+ * Checks on the files that are deployed: the offline file list is complete,
+ * the versions agree, every address is relative, and nothing in the app can
+ * ask another site for anything.
+ */
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
+import { APP_VERSION } from '../version.js';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const read = (path) => readFileSync(join(ROOT, path), 'utf8');
+
+/* What is deployed: the page, its styles and modules, the manifest and the icons. */
+function shippedFiles() {
+  const out = ['index.html', 'styles.css', 'manifest.webmanifest', 'sw.js'];
+  for (const name of readdirSync(ROOT)) {
+    if (name.endsWith('.js') && name !== 'sw.js') out.push(name);
+  }
+  for (const dir of ['screens', 'icons']) {
+    for (const name of readdirSync(join(ROOT, dir))) out.push(`${dir}/${name}`);
+  }
+  return out.sort();
+}
+
+const SHIPPED = shippedFiles();
+const MODULES = SHIPPED.filter((f) => f.endsWith('.js') && f !== 'sw.js');
+const sw = read('sw.js');
+const precached = [...sw.match(/const ASSETS = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+
+describe('versions', () => {
+  test('the service worker and the app carry the same version', () => {
+    const version = sw.match(/const VERSION = '([^']+)';/)[1];
+    assert.equal(version, APP_VERSION);
+  });
+
+  test('the version is a plain three-part number', () => {
+    assert.match(APP_VERSION, /^\d+\.\d+\.\d+$/);
+  });
+});
+
+describe('offline file list', () => {
+  test('saves every deployed file, and nothing that is not deployed', () => {
+    const expected = SHIPPED.filter((f) => f !== 'sw.js');
+    assert.deepEqual([...precached].sort(), expected);
+  });
+
+  test('has no duplicates and only relative paths', () => {
+    assert.equal(new Set(precached).size, precached.length);
+    for (const path of precached) assert.doesNotMatch(path, /^(\/|\.\.|[a-z]+:)/i, path);
+  });
+
+  test('old caches are deleted on activation and the worker never takes over unasked', () => {
+    assert.match(sw, /caches\.delete/);
+    assert.match(sw, /event\.data === 'skip-waiting'/);
+    // skipWaiting may only be called in answer to that message.
+    assert.equal(sw.match(/skipWaiting\(\)/g).length, 1);
+  });
+
+  test('the worker asks the network for two things only: its own file list, and a file of this site it has not saved', () => {
+    const asked = [...sw.matchAll(/\bfetch\s*\(([^)]*)/g)].map((m) => m[1].trim());
+    assert.deepEqual(asked, ["new Request(`${path}?v=${VERSION}`, { cache: 'reload' }", 'request']);
+    // A request for another site is never answered or repeated by the worker.
+    assert.match(sw, /if \(url\.origin !== self\.location\.origin\) return;/);
+    assert.ok(sw.indexOf('url.origin !== self.location.origin') < sw.indexOf('event.respondWith'));
+  });
+
+  test('the worker loads no other script', () => {
+    assert.doesNotMatch(sw, /importScripts|\bimport\s*[({'"]|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
+  });
+});
+
+describe('styles.css', () => {
+  const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  test('sizes the page with dynamic viewport units, never 100vh', () => {
+    assert.doesNotMatch(css, /\b100vh\b/);
+    assert.match(css, /height:\s*100dvh/);
+  });
+
+  test('gives the page an explicit background in both themes, which Safari uses to tint its bars', () => {
+    assert.match(css, /\bhtml\s*\{[^}]*background:\s*var\(--bg\)/);
+    assert.match(css, /\bbody\s*\{[^}]*background:\s*var\(--bg\)/);
+    const light = css.match(/:root\s*\{([^}]*)\}/)[1];
+    const dark = css.match(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root\s*\{([^}]*)\}/)[1];
+    assert.match(light, /--bg:\s*#[0-9A-F]{6};/i);
+    assert.match(dark, /--bg:\s*#[0-9A-F]{6};/i);
+    assert.match(light, /color-scheme:\s*light dark/);
+  });
+
+  test('fixes nothing to the screen, so no element can tint the status area or the Home indicator', () => {
+    assert.doesNotMatch(css, /position:\s*fixed/);
+  });
+
+  test('keeps clear of the notch and the Home indicator', () => {
+    assert.match(css, /env\(safe-area-inset-top/);
+    assert.match(css, /env\(safe-area-inset-bottom/);
+  });
+
+  test('controls do not zoom on a double tap, select text, or show the long-press callout', () => {
+    assert.match(css, /touch-action:\s*manipulation/);
+    assert.match(css, /-webkit-user-select:\s*none/);
+    assert.match(css, /-webkit-touch-callout:\s*none/);
+    assert.match(css, /overscroll-behavior:\s*(none|contain)/);
+  });
+
+  test('motion is switched off when the phone asks for less of it', () => {
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  });
+
+  test('loads nothing: no imports, no web fonts, no images by address', () => {
+    assert.doesNotMatch(css, /@import|@font-face|url\s*\(/);
+  });
+});
+
+describe('modules', () => {
+  test('every import is a relative path to a deployed file', () => {
+    for (const file of MODULES) {
+      const source = read(file);
+      const imports = [...source.matchAll(/^\s*(?:import|export)\s[^;]*?from\s+'([^']+)';/gm)].map((m) => m[1]);
+      for (const spec of imports) {
+        assert.match(spec, /^\.\.?\//, `${file} imports ${spec}`);
+        const target = posix.normalize(posix.join(posix.dirname(file), spec));
+        assert.ok(SHIPPED.includes(target), `${file} imports ${spec}, which is not deployed`);
+      }
+    }
+  });
+
+  test('nothing in the app can make a network request of its own', () => {
+    const banned = /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|\bimport\s*\(|importScripts|<script|document\.write|\beval\s*\(|new Function/;
+    for (const file of MODULES) {
+      const hit = read(file).match(banned);
+      assert.equal(hit, null, `${file} contains ${hit && hit[0]}`);
+    }
+  });
+
+  test('the only web addresses in deployed files are the SVG namespace', () => {
+    for (const file of SHIPPED.filter((f) => !f.endsWith('.png'))) {
+      const urls = read(file).match(/\b(?:https?|wss?|ftp):\/\/[^\s'"`)<>]+/g) || [];
+      for (const url of urls) assert.equal(url, 'http://www.w3.org/2000/svg', `${file} mentions ${url}`);
+      assert.doesNotMatch(read(file), /(^|[\s'"(=])\/\/[a-z0-9-]+\.[a-z]{2,}/i, `${file} has a protocol-relative address`);
+    }
+  });
+
+  test('browser dialogs are never used', () => {
+    // Comments may mention them; code may not call them.
+    const code = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+    for (const file of MODULES) {
+      const hit = code(read(file)).match(/(?<![\w$.])(?:window\.|globalThis\.|self\.)?(alert|confirm|prompt)\s*\(/);
+      assert.equal(hit, null, `${file} calls ${hit && hit[1]}()`);
+    }
+  });
+});
+
+describe('index.html', () => {
+  const html = read('index.html');
+
+  test('the Content Security Policy allows only this site', () => {
+    const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+    const directives = Object.fromEntries(policy.split(';').map((part) => {
+      const [name, ...values] = part.trim().split(/\s+/);
+      return [name, values];
+    }));
+    assert.deepEqual(directives['default-src'], ["'self'"]);
+    for (const [name, values] of Object.entries(directives)) {
+      for (const value of values) assert.ok(value === "'self'" || value === "'none'", `${name} allows ${value}`);
+    }
+  });
+
+  test('has no inline script or style, which the policy would block', () => {
+    assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
+    assert.doesNotMatch(html, /<style\b/i);
+    assert.doesNotMatch(html, /\sstyle="/i);
+    assert.doesNotMatch(html, /\son[a-z]+="/i);
+  });
+
+  test('every address is relative and points at a deployed file', () => {
+    const refs = [...html.matchAll(/\s(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(refs.length >= 5);
+    for (const ref of refs) {
+      assert.doesNotMatch(ref, /^(\/|[a-z]+:)/i, ref);
+      assert.ok(SHIPPED.includes(ref), `${ref} is not deployed`);
+    }
+  });
+
+  test('is set up as a Home Screen web app', () => {
+    assert.match(html, /viewport-fit=cover/);
+    assert.match(html, /rel="manifest"/);
+    assert.match(html, /rel="apple-touch-icon"/);
+    assert.match(html, /name="apple-mobile-web-app-capable" content="yes"/);
+  });
+
+  test('asks search engines not to list it, and tells no other site where a visitor came from', () => {
+    assert.match(html, /<meta name="robots" content="noindex, nofollow">/);
+    assert.match(html, /<meta name="referrer" content="no-referrer">/);
+  });
+});
+
+describe('manifest', () => {
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+
+  test('opens standalone from a relative address', () => {
+    assert.equal(manifest.display, 'standalone');
+    assert.equal(manifest.start_url, './');
+    assert.equal(manifest.scope, './');
+  });
+
+  test('its icons exist and are the size they claim', () => {
+    assert.ok(manifest.icons.length >= 3);
+    for (const icon of manifest.icons) {
+      assert.doesNotMatch(icon.src, /^(\/|[a-z]+:)/i);
+      assert.ok(SHIPPED.includes(icon.src), icon.src);
+      if (!icon.src.endsWith('.png')) continue;
+      const png = readFileSync(join(ROOT, icon.src));
+      assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+      assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, icon.sizes);
+    }
+  });
+
+  /* Read one pixel's opacity from an icon written by tools/make-icons.mjs (8-bit RGBA, unfiltered rows). */
+  function alphaAt(path, x, y) {
+    const png = readFileSync(join(ROOT, path));
+    const size = png.readUInt32BE(16);
+    assert.deepEqual([...png.subarray(24, 26)], [8, 6], `${path} is not 8-bit RGBA`);
+    const parts = [];
+    for (let at = 8; at < png.length;) {
+      const length = png.readUInt32BE(at);
+      if (png.subarray(at + 4, at + 8).toString('latin1') === 'IDAT') parts.push(png.subarray(at + 8, at + 8 + length));
+      at += 12 + length;
+    }
+    const raw = inflateSync(Buffer.concat(parts));
+    const row = y * (size * 4 + 1);
+    assert.equal(raw[row], 0, `${path} uses a row filter this test does not read`);
+    return raw[row + 1 + x * 4 + 3];
+  }
+
+  test('the Home Screen icon is 180 by 180 and fills the square, so iOS can round it', () => {
+    const png = readFileSync(join(ROOT, 'icons/apple-touch-icon.png'));
+    assert.equal(png.readUInt32BE(16), 180);
+    assert.equal(png.readUInt32BE(20), 180);
+    for (const [x, y] of [[0, 0], [179, 0], [0, 179], [179, 179], [90, 90]]) {
+      assert.equal(alphaAt('icons/apple-touch-icon.png', x, y), 255, `pixel ${x},${y} is not opaque`);
+    }
+  });
+
+  test('the maskable icon fills the square and the plain icons have rounded corners', () => {
+    assert.equal(alphaAt('icons/icon-maskable-512.png', 0, 0), 255);
+    assert.equal(alphaAt('icons/icon-maskable-512.png', 511, 511), 255);
+    assert.equal(alphaAt('icons/icon-512.png', 0, 0), 0);
+    assert.equal(alphaAt('icons/icon-512.png', 256, 256), 255);
+    assert.equal(alphaAt('icons/icon-192.png', 191, 191), 0);
+  });
+});
+
+describe('the repository', () => {
+  /* The repository is public, so nothing personal may be in it: no addresses, no account names, no paths from this computer. */
+  const SKIP = new Set(['node_modules', '.git']);
+  function walk(dir, out = []) {
+    for (const name of readdirSync(dir)) {
+      if (SKIP.has(name)) continue;
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path, out); else out.push(path);
+    }
+    return out;
+  }
+
+  test('holds no e-mail addresses or paths from a personal computer', () => {
+    for (const path of walk(ROOT)) {
+      if (/\.(png|jpg|jpeg|gif|ico)$/i.test(path)) continue;
+      const text = readFileSync(path, 'utf8');
+      const name = path.slice(ROOT.length);
+      assert.doesNotMatch(text, /[A-Z0-9._%+-]+@[A-Z0-9-]+\.[A-Z]{2,}/i, `${name} contains an e-mail address`);
+      assert.doesNotMatch(text, /[A-Z]:\\Users\\|\/Users\/[a-z]|\/home\/[a-z]/i, `${name} contains a personal path`);
+    }
+  });
+
+  test('holds no training log', () => {
+    for (const path of walk(ROOT)) {
+      const name = path.slice(ROOT.length);
+      assert.doesNotMatch(name, /backup.*\.json$/i, `${name} looks like an exported log`);
+      if (!name.endsWith('.json')) continue;
+      const data = JSON.parse(readFileSync(path, 'utf8'));
+      for (const key of ['schemaVersion', 'sessions', 'activeSession', 'exercises', 'lastBackupAt']) {
+        assert.ok(!(key in data), `${name} holds workout data (${key})`);
+      }
+    }
+  });
+
+  test('is told to leave an exported backup out, should one be saved beside the code', () => {
+    const ignored = read('.gitignore').split(/\r?\n/).map((line) => line.trim());
+    assert.ok(ignored.includes('workout-backup-*.json'));
+    // The pattern is the name the app gives its backups.
+    assert.match(read('model.js'), /return `workout-backup-\$\{dateKey\}\.json`;/);
+  });
+
+  test('is told to leave out the settings a Claude session keeps for one computer', () => {
+    const ignored = read('.gitignore').split(/\r?\n/).map((line) => line.trim());
+    assert.ok(ignored.includes('.claude/settings.local.json'));
+  });
+
+  test('is served as it stands: GitHub Pages is told not to rebuild it', () => {
+    assert.equal(read('.nojekyll'), '');
+  });
+});

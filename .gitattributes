@@ -1,0 +1,4 @@
+# The deployed files are exactly these files, so line endings stay as written
+# on every computer: Git on Windows would otherwise rewrite them on checkout.
+* text=auto eol=lf
+*.png binary

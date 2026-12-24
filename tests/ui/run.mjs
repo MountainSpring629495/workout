@@ -1,0 +1,1140 @@
+/**
+ * Browser tests: the app as the phone runs it.
+ *
+ *   npm run test:ui
+ *
+ * The app is served the way GitHub Pages serves a project site (under a
+ * sub-path, with its real service worker) and driven at 402 by 874, device
+ * scale 3, with touch input. The run covers first-run setup, a full workout,
+ * the summary, the dashboard, resume after a reload, backup export and import,
+ * working with the server gone, and the update prompt. It fails on any request
+ * that leaves the app's own address and on any error the page reports.
+ *
+ * What the screens show is checked against the same engine and session code
+ * the unit tests cover, run here in Node with the same inputs.
+ *
+ * The steps build on each other, so after one fails the rest are skipped.
+ * Set UI_SHOTS to a folder to keep a screenshot of each screen.
+ */
+
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launch, PHONE } from './browser.mjs';
+import { startServer } from '../../tools/serve.mjs';
+import { defaultDoc, SCHEMA_VERSION } from '../../model.js';
+import * as S from '../../session.js';
+import { DAYS, EXERCISES, GROUPS } from '../../program.js';
+import { fmtMinutes, fmtWeight, outcomeText, WEEKDAYS_LONG } from '../../format.js';
+import { APP_VERSION } from '../../version.js';
+
+const BASE = '/workout-tracker/';
+const NEXT_VERSION = '9.9.9';
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const iso = (ms) => new Date(ms).toISOString();
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+let server;
+let port;
+let origin;
+let appUrl;
+let browser;
+let page;
+let work;
+let shots = null;
+let shotNo = 0;
+let failed = false;
+const auditFindings = [];
+let auditsReported = false;
+
+/* ---------------------------- helpers ---------------------------- */
+
+/** One step of the run. The steps share one phone, so nothing runs after a failure. */
+function step(name, fn) {
+  test(name, async (t) => {
+    if (failed) { t.skip('an earlier step failed'); return; }
+    try {
+      await fn(t);
+    } catch (error) {
+      failed = true;
+      const where = await page.evaluate(() => {
+        const sheet = document.querySelector('.sheet');
+        return `${document.getElementById('screen')?.dataset.key || 'no screen'}${sheet ? `, with the sheet "${sheet.getAttribute('aria-label')}"` : ''}`;
+      }).catch(() => 'the page did not answer');
+      if (shots) await page.screenshot(join(shots, `FAILED-${name.replace(/[^a-z0-9]+/gi, '-').slice(0, 48)}.png`)).catch(() => {});
+      try { error.message = `${error.message}\n  (on screen: ${where})`; } catch { /* keep the error as it is */ }
+      throw error;
+    }
+  });
+}
+
+const waitKey = (wanted) => page.waitFor(
+  (k) => { const now = document.getElementById('screen')?.dataset.key || ''; return now === k || (k.endsWith('-') && now.startsWith(k)); },
+  wanted, { timeout: 8000, what: `the ${wanted} screen` },
+);
+
+/** Wait until every change so far has been written to the phone's storage. */
+const settled = () => page.evaluate(() => window.__app.idle().then(() => true));
+
+/** The document as stored in IndexedDB, read without going through the app. */
+const stored = async () => {
+  await settled();
+  return page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('workout-tracker');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      if (!db.objectStoreNames.contains('state')) { db.close(); resolve(null); return; }
+      const get = db.transaction('state').objectStore('state').get('current');
+      get.onsuccess = () => { db.close(); resolve(get.result ?? null); };
+      get.onerror = () => { db.close(); reject(get.error); };
+    };
+  }));
+};
+
+const tab = async (id) => {
+  await page.tap(`[data-tab=${id}]`);
+  await waitKey(id);
+};
+
+const toastText = (text) => page.waitFor((t) => [...document.querySelectorAll('.toast')].some((el) => el.textContent === t), text, { timeout: 5000, what: `the "${text}" message` });
+
+/** Wait for a sheet to open, and return its name. */
+const sheetOpen = () => page.waitFor(() => { const el = document.querySelector('.sheet-backdrop.is-open .sheet'); return el ? el.getAttribute('aria-label') : null; }, { timeout: 5000, what: 'a sheet to open' });
+const sheetsGone = () => page.waitFor(() => !document.querySelector('.sheet-backdrop'), { timeout: 5000, what: 'the sheet to close' });
+
+/** The value shown on the right of a settings row. */
+const rowValue = (title) => page.evaluate((t) => {
+  const row = [...document.querySelectorAll('.row')].find((el) => el.querySelector('.row-title')?.textContent === t);
+  return row ? (row.querySelector('.row-value')?.textContent ?? '') : null;
+}, title);
+
+/** Wait for the screen to stop moving. The rest bar is left out: it moves for as long as the rest lasts. */
+const still = () => page.waitFor(
+  () => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity || a.effect?.target?.classList?.contains('rest-fill')),
+  { timeout: 5000, what: 'the screen to stop moving' },
+);
+
+const shot = async (name) => {
+  if (!shots) return;
+  await still();
+  shotNo += 1;
+  // A passing note ("Backup restored") sits over the screen for two seconds. The pictures are
+  // of the screens, so it is left out of them; nothing about the run itself changes.
+  const notes = (visibility) => page.evaluate((value) => { const el = document.getElementById('toasts'); if (el) el.style.visibility = value; }, visibility);
+  await notes('hidden');
+  try {
+    await page.screenshot(join(shots, `${String(shotNo).padStart(2, '0')}-${name}.png`));
+  } finally {
+    await notes('');
+  }
+};
+
+/**
+ * Checks every screen has to pass on a phone: nothing wider than the screen,
+ * every control at least 44 by 44, every text field at 16 px or more (smaller
+ * makes iOS zoom the page when the keypad opens).
+ */
+const audit = async (name) => {
+  await still();
+  const found = await page.evaluate(() => {
+    const out = [];
+    const vw = window.innerWidth;
+    const label = (el) => `${el.tagName.toLowerCase()}${typeof el.className === 'string' && el.className ? `.${el.className.trim().split(/\s+/).join('.')}` : ''} "${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 28)}"`;
+    const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden'; };
+    if (document.documentElement.scrollWidth > vw) out.push(`the page is ${document.documentElement.scrollWidth}px wide`);
+    const main = document.getElementById('screen');
+    if (main && main.scrollWidth > main.clientWidth + 1) out.push(`the screen scrolls sideways (${main.scrollWidth}px in ${main.clientWidth}px)`);
+    for (const el of document.querySelectorAll('#app *, .sheet *')) {
+      if (!shown(el) || el.closest('.sr-only') || el.closest('svg')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.right > vw + 0.5 || r.left < -0.5) out.push(`${label(el)} runs off the side (${Math.round(r.left)} to ${Math.round(r.right)})`);
+    }
+    for (const el of document.querySelectorAll('button, a[href], select, label.switch, label.is-button, label.btn, input:not(.sr-only):not([type=checkbox]):not([type=file])')) {
+      if (!shown(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 43.5 || r.height < 43.5) out.push(`${label(el)} is ${Math.round(r.width)} by ${Math.round(r.height)}`);
+    }
+    for (const el of document.querySelectorAll('input:not(.sr-only):not([type=checkbox]):not([type=file]), select, textarea')) {
+      if (shown(el) && parseFloat(getComputedStyle(el).fontSize) < 16) out.push(`${label(el)} has ${getComputedStyle(el).fontSize} text`);
+    }
+    return [...new Set(out)];
+  });
+  // A control a few pixels small should not stop the run: the findings are gathered and fail the last step together.
+  for (const finding of found) auditFindings.push(`${name}: ${finding}`);
+  await shot(name);
+};
+
+/** Tick every set still open, one tap each, following the app from exercise to exercise. */
+const tickEverything = async ({ stopAfterExercise = Infinity } = {}) => {
+  for (;;) {
+    const next = await page.evaluate(() => {
+      const button = document.querySelector('.ex.is-open .check:not(.is-done)');
+      return button ? { index: Number(document.querySelector('.ex.is-open').dataset.index), set: Number(button.closest('.set').dataset.set) } : null;
+    });
+    if (!next || next.index > stopAfterExercise) return;
+    await page.tap(`.ex.is-open[data-index="${next.index}"] .set[data-set="${next.set}"] .check`);
+    await page.waitFor((i, s) => {
+      const button = document.querySelector(`.ex.is-open[data-index="${i}"] .set[data-set="${s}"] .check`);
+      return !button || button.classList.contains('is-done');
+    }, next.index, next.set, { timeout: 5000, what: `set ${next.set + 1} of exercise ${next.index + 1} to be ticked` });
+  }
+};
+
+const openExercise = async (index) => {
+  await page.tap(`.ex.is-closed[data-index="${index}"] .ex-row`);
+  await page.waitFor((i) => document.querySelector('.ex.is-open')?.dataset.index === String(i), index, { timeout: 5000, what: `exercise ${index + 1} to open` });
+};
+
+/** Type a number into a field the way the keypad does: tap it, type, press Done. */
+const typeInto = async (selector, text) => {
+  await page.tap(selector);
+  await page.waitFor((sel) => document.activeElement === document.querySelector(sel), selector, { timeout: 4000, what: `${selector} to take focus` });
+  await sleep(120);
+  await page.type(text);
+  await page.press('Enter');
+  await page.waitFor(() => !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''), { timeout: 4000, what: 'the keypad to close' });
+};
+
+/** A stored session reduced to what the engine decided, without its times. */
+const decided = (session) => session.entries.map((entry) => ({
+  exercise: entry.exerciseId,
+  sets: entry.sets.map((set) => `${set.weight}x${set.reps}`).join(' '),
+  outcome: entry.outcome,
+  nextTarget: entry.nextTarget,
+  repGoal: entry.repGoal ?? null,
+}));
+
+/**
+ * Weeks of training built with the app's own session code, ending yesterday.
+ * The lifter picks a sensible first weight, adds a rep to every set each time
+ * until the goal is met, and has an off day now and then, so weights go up,
+ * records fall and a few sessions miss.
+ */
+function buildHistory(nowMs, weeks = 8) {
+  const doc = defaultDoc();
+  doc.setupComplete = true;
+  const firstWeight = { barbell: 95, smith: 98, cable: 50, landmine: 25 };
+  let days = [];
+  for (let back = weeks * 7; back >= 1; back--) {
+    const day = new Date(nowMs);
+    day.setHours(18, 0, 0, 0);
+    day.setDate(day.getDate() - back);
+    if (doc.settings.trainingDays.includes(day.getDay())) days.push(day.getTime());
+  }
+  days = days.filter((_, i) => i % 7 !== 5); // a missed day now and then
+  while (days.length % 4 !== 3) days.shift(); // so the next workout is a fourth one since the last backup
+  days.forEach((startMs, n) => {
+    S.startSession(doc, iso(startMs));
+    let t = startMs;
+    doc.activeSession.entries.forEach((entry, ei) => {
+      const { lo, hi } = entry.prescribed;
+      const view = S.entryView(doc, entry);
+      const first = !view.bodyweight && view.record?.target == null;
+      if (first) S.setWeight(doc, ei, 0, firstWeight[view.exercise.load]);
+      const step = S.entryView(doc, entry).step;
+      const goal = view.bodyweight || step.atMax || step.stepTooLarge ? hi + 2 : step.repGoal;
+      const prefilled = entry.sets.map((set) => set.reps);
+      entry.sets.forEach((_, si) => {
+        let reps = first ? hi - 2 : Math.min(goal, prefilled[si] + 1);
+        // An off day now and then: the last set falls well short.
+        if (n % 5 === 3 && si === entry.sets.length - 1) reps = Math.max(1, lo - 2);
+        S.setReps(doc, ei, si, reps);
+        t += 150000;
+        S.toggleSet(doc, ei, si, t);
+      });
+    });
+    S.finishSession(doc, iso(t + 60000));
+  });
+  return clone(doc);
+}
+
+const backupFile = async (name, value) => {
+  const file = join(work, name);
+  await writeFile(file, typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+  return file;
+};
+
+/* ---------------------------- the run ---------------------------- */
+
+describe('The app in a phone-sized browser', { concurrency: false }, () => {
+  before(async () => {
+    work = await mkdtemp(join(tmpdir(), 'workout-ui-files-'));
+    if (process.env.UI_SHOTS) {
+      shots = process.env.UI_SHOTS;
+      await mkdir(shots, { recursive: true });
+    }
+    server = await startServer({ port: 0, base: BASE, offline: true });
+    port = server.port;
+    origin = new URL(server.url).origin;
+    appUrl = server.url;
+    browser = await launch();
+    page = browser.page;
+    console.log(`Browser: ${browser.engine}, as a ${PHONE.width} by ${PHONE.height} phone at scale ${PHONE.scale} with touch`);
+    // A browser that was already running may have been here before: start as a phone that never opened the app.
+    await page.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' }).catch(() => {});
+    await page.media({ reduce: false, scheme: 'light' });
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: work });
+  });
+
+  after(async () => {
+    // If the run stopped early, the layout findings so far are still worth reading.
+    if (auditFindings.length && !auditsReported) console.log(`Layout findings so far:\n  ${auditFindings.join('\n  ')}`);
+    if (browser) await browser.close();
+    if (server) await server.stop().catch(() => {});
+    if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
+  });
+
+  step('first run: the app opens from a sub-path at phone size', async () => {
+    await page.goto(appUrl);
+    await waitKey('setup-welcome');
+    assert.deepEqual(
+      await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight, scale: window.devicePixelRatio, touch: navigator.maxTouchPoints > 0 })),
+      { width: PHONE.width, height: PHONE.height, scale: PHONE.scale, touch: true },
+    );
+    assert.equal(await page.text('.welcome-title'), 'Your training log');
+    assert.equal(await page.evaluate(() => document.title), 'Workout');
+    await audit('welcome');
+  });
+
+  step('first-run setup: equipment, cable stack, dumbbells, the week', async () => {
+    await page.tap('[data-action=setup-next]');
+    const title = (text) => page.waitFor((t) => document.querySelector('.setup-head .title')?.textContent === t, text, { timeout: 5000, what: `the "${text}" step` });
+    const notes = () => page.evaluate(() => [...document.querySelectorAll('.note')].map((el) => el.textContent));
+    const note = (text) => page.waitFor((t) => [...document.querySelectorAll('.note')].some((el) => el.textContent === t), text, { timeout: 5000, what: `the note "${text}"` });
+
+    await title('Bars and plates');
+    assert.equal(await page.evaluate(() => document.querySelector('input[aria-label="Barbell weight in pounds"]').value), '45');
+    assert.equal(await page.evaluate(() => document.querySelector('input[aria-label="Smith bar weight in pounds"]').value), '48');
+    assert.ok((await notes()).includes('Barbell: 45 to 245 lb, smallest step 10 lb.'));
+    assert.ok((await notes()).includes('Smith machine: 48 to 248 lb, smallest step 10 lb.'));
+    // Adding a pair of 2.5 lb plates halves the step; taking it away again puts it back.
+    await page.tap('button[aria-label="More pairs of 2.5 pound plates"]');
+    await note('Barbell: 45 to 250 lb, smallest step 5 lb.');
+    await page.tap('button[aria-label="Fewer pairs of 2.5 pound plates"]');
+    await note('Barbell: 45 to 245 lb, smallest step 10 lb.');
+    await audit('setup-bars');
+    await page.tap('[data-action=setup-next]');
+
+    await title('Cable stack');
+    assert.ok((await notes()).includes('Cable: 10 to 225 lb, smallest step 5 lb.'));
+    await audit('setup-cable');
+    // Back and forward again keeps what was entered.
+    await page.tap('[data-action=setup-back]');
+    await title('Bars and plates');
+    await page.tap('[data-action=setup-next]');
+    await title('Cable stack');
+    await page.tap('[data-action=setup-next]');
+
+    await title('Dumbbells');
+    await audit('setup-dumbbells');
+    await page.tap('[data-action=setup-next]');
+
+    await title('Your week');
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('.daychip.is-on')].map((el) => el.getAttribute('aria-label'))),
+      ['Monday', 'Tuesday', 'Thursday', 'Friday'],
+    );
+    await audit('setup-week');
+    await page.tap('[data-action=setup-next]');
+
+    await waitKey('today');
+    const doc = await stored();
+    assert.equal(doc.setupComplete, true);
+    assert.deepEqual(doc.settings, defaultDoc().settings);
+  });
+
+  step('Today: the next workout, its length, this week, and the rest-day state', async () => {
+    const fresh = defaultDoc();
+    assert.equal(await page.text('.next-name'), 'Upper A');
+    assert.equal(await page.text('.next-meta'), `6 exercises \u00b7 about ${fmtMinutes(S.dayEstimateMinutes(fresh, DAYS[0]))}`);
+    assert.equal(await page.count('.next-item'), 6);
+    assert.equal(await page.text('.week-num'), '0');
+    assert.equal(await page.text('.week-count'), '0 of 4 sessions');
+
+    const today = WEEKDAYS_LONG[new Date().getDay()];
+    const training = fresh.settings.trainingDays.includes(new Date().getDay());
+    const label = () => page.text('.next .card-label');
+    assert.equal(await label(), training ? 'Today\u2019s workout' : 'Rest day');
+    await audit('today');
+
+    // Flip today in Settings: a training day becomes a rest day, and the other way round.
+    await tab('settings');
+    await page.tap(`.daychip[aria-label="${today}"]`);
+    await tab('today');
+    assert.equal(await label(), training ? 'Rest day' : 'Today\u2019s workout');
+    assert.equal(await page.text('[data-action=start]'), training ? 'Start it anyway' : 'Start workout');
+    if (training) assert.match(await page.text('.next-aside'), /^Your next training day is .+\. This is next in the rotation\.$/);
+    await shot('today-other-state');
+    await tab('settings');
+    await page.tap(`.daychip[aria-label="${today}"]`);
+    await tab('today');
+    assert.equal(await label(), training ? 'Today\u2019s workout' : 'Rest day');
+    assert.deepEqual((await stored()).settings.trainingDays, fresh.settings.trainingDays);
+  });
+
+  /* The first workout, done by hand in the browser and again here in Node. */
+  const expected = defaultDoc();
+  expected.setupComplete = true;
+
+  step('a workout: steppers, a typed number, one tap per set, and the rest timer', async () => {
+    await page.tap('[data-action=start]');
+    await waitKey('workout');
+    S.startSession(expected, iso(Date.now()));
+    assert.equal(await page.text('.ex.is-open .ex-name'), 'Barbell Bench Press');
+    assert.match(await page.text('.navbar-sub'), /^0:\d\d \u00b7 0 of 12 sets$/);
+    assert.equal(await page.count('.ex'), 6);
+    await audit('workout-start');
+
+    const field = (what, set) => page.evaluate((w, n) => document.querySelector(`.ex.is-open input[aria-label="${w} for set ${n}"]`).value, what, set);
+    const fieldIs = (what, set, value) => page.waitFor((w, n, v) => document.querySelector(`.ex.is-open input[aria-label="${w} for set ${n}"]`).value === v, what, set, value, { timeout: 4000, what: `${what} for set ${set} to read ${value}` });
+
+    // Two taps on plus: 45 to 55 to 65 lb, and the set still to come follows.
+    assert.equal(await field('weight', 1), '45');
+    await page.tap('.ex.is-open button[aria-label="More weight for set 1"]');
+    await fieldIs('weight', 1, '55');
+    await page.tap('.ex.is-open button[aria-label="More weight for set 1"]');
+    await fieldIs('weight', 1, '65');
+    S.setWeight(expected, 0, 0, 55);
+    S.setWeight(expected, 0, 0, 65);
+    assert.equal(await field('weight', 2), '65');
+    assert.match(await page.text('.ex.is-open .facts'), /65 lb \u00b7 10 per side/);
+
+    // Typing replaces the number that was there.
+    assert.equal(await field('reps', 1), '12');
+    await typeInto('.ex.is-open input[aria-label="reps for set 1"]', '10');
+    assert.equal(await field('reps', 1), '10');
+    S.setReps(expected, 0, 0, 10);
+
+    // Tick set 1: the rest timer starts from the exercise's rest, 2:30.
+    await page.tap('.ex.is-open .set[data-set="0"] .check');
+    S.toggleSet(expected, 0, 0, Date.now());
+    await page.waitFor(() => document.getElementById('rest-time'));
+    const seconds = async () => { const [m, s] = (await page.text('#rest-time')).split(':').map(Number); return m * 60 + s; };
+    const first = await seconds();
+    assert.ok(first <= 150 && first >= 146, `rest shows ${first} s`);
+    assert.equal(await page.text('.rest-label'), 'Rest \u00b7 Barbell Bench Press');
+    assert.match(await page.text('.navbar-sub'), /1 of 12 sets$/);
+    await audit('workout-resting');
+
+    // Add 30 seconds, then skip.
+    await page.tap('[data-action=rest-add]');
+    await page.waitFor(() => { const [m, s] = document.getElementById('rest-time').textContent.split(':').map(Number); return m * 60 + s > 170; });
+    await page.tap('[data-action=rest-skip]');
+    await page.waitFor(() => !document.querySelector('.rest'));
+
+    // The second set was prefilled at 12; after 10 reps on the first it follows down. Two taps bring it back.
+    assert.equal(await field('reps', 2), '10');
+    await page.tap('.ex.is-open button[aria-label="More reps for set 2"]');
+    await fieldIs('reps', 2, '11');
+    await page.tap('.ex.is-open button[aria-label="More reps for set 2"]');
+    await fieldIs('reps', 2, '12');
+    S.setReps(expected, 0, 1, 11);
+    S.setReps(expected, 0, 1, 12);
+
+    // Ticking the last set of an exercise opens the next one, just under the title bar.
+    await page.tap('.ex.is-open .set[data-set="1"] .check');
+    S.toggleSet(expected, 0, 1, Date.now());
+    await page.waitFor(() => document.querySelector('.ex.is-open')?.dataset.index === '1');
+    assert.equal(await page.text('.ex.is-open .ex-name'), 'Seated Cable Row');
+    await page.waitFor(() => {
+      const main = document.getElementById('screen');
+      const gap = main.querySelector('.ex.is-open').getBoundingClientRect().top - main.querySelector('.navbar').getBoundingClientRect().bottom;
+      return Math.abs(gap - 12) <= 2;
+    }, { timeout: 4000, what: 'the next exercise to sit just under the title bar' });
+    assert.equal(await page.text('.ex.is-closed[data-index="0"] .ex-row-sub'), '65 lb \u00d7 10, 12');
+    assert.equal(await page.text('.ex.is-open .fineprint'), 'At 2:1, a single handle feels like roughly half the selected weight.');
+
+    // The cues open and close.
+    await page.tap('.ex.is-open .cues-toggle');
+    await page.waitFor(() => document.querySelectorAll('.ex.is-open .cues-list li').length >= 2);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.ex.is-open .cues-list li')].map((el) => el.textContent)), EXERCISES['seated-cable-row'].cues);
+    await audit('workout-cues');
+    await page.tap('.ex.is-open .cues-toggle');
+    await page.waitFor(() => !document.querySelector('.ex.is-open .cues-list'));
+
+    // The rest timer runs out: "Go", then it is cleared with a tap.
+    await page.evaluate(() => {
+      const ahead = window.__app.doc.activeSession.rest.endsAt - Date.now() + 400;
+      window.__app.now = () => Date.now() + ahead;
+    });
+    await page.waitFor(() => document.querySelector('.rest.is-over'), { timeout: 4000, what: 'the rest to end' });
+    assert.equal(await page.text('#rest-time'), 'Go');
+    assert.equal(await page.text('.rest-label'), 'Rest is over');
+    await audit('workout-rest-over');
+    await page.tap('[data-action=rest-dismiss]');
+    await page.waitFor(() => !document.querySelector('.rest'));
+    await page.evaluate(() => { window.__app.now = () => Date.now(); });
+
+    // Add a set, then take it away again.
+    await page.tap('.ex.is-open [data-action=add-set]');
+    await page.waitFor(() => document.querySelectorAll('.ex.is-open .set').length === 3);
+    await audit('workout-extra-set');
+    await page.tap('.ex.is-open .ex-actions .btn-text.is-muted');
+    await page.waitFor(() => document.querySelectorAll('.ex.is-open .set').length === 2);
+
+    // Exercises 2 and 3, one tap per set.
+    await tickEverything({ stopAfterExercise: 2 });
+    for (const ei of [1, 2]) expected.activeSession.entries[ei].sets.forEach((_, si) => S.toggleSet(expected, ei, si, Date.now()));
+    assert.match(await page.text('.navbar-sub'), /6 of 12 sets$/);
+  });
+
+  step('resume: a workout in progress survives a reload, and waits behind Resume', async () => {
+    const before = await stored();
+    assert.equal(before.activeSession.entries.flatMap((entry) => entry.sets).filter((set) => set.doneAt).length, 6);
+    await page.reload();
+    await waitKey('workout');
+    assert.deepEqual(await stored(), before);
+    assert.match(await page.text('.navbar-sub'), /6 of 12 sets$/);
+    assert.equal(await page.evaluate(() => document.querySelector('.ex.is-open').dataset.index), '3');
+    assert.equal(await page.count('.rest'), 1, 'the rest timer is still running after the reload');
+
+    await page.tap('[data-action=back]');
+    await waitKey('today');
+    assert.equal(await page.text('.next .card-label'), 'In progress');
+    assert.equal(await page.text('.next-meta'), '6 of 12 sets done');
+    assert.equal(await page.count('.tab-dot'), 1);
+    await audit('today-in-progress');
+    await page.tap('[data-action=resume]');
+    await waitKey('workout');
+  });
+
+  step('swap: dumbbell alternates wait for dumbbells, a started exercise stays, and a swap is kept', async () => {
+    // Cable Curl's alternate needs dumbbells, and none are listed.
+    await openExercise(5);
+    await page.tap('.ex.is-open [data-action=swap]');
+    assert.equal(await sheetOpen(), 'Swap exercise');
+    assert.equal(await page.text('.sheet .swap-name'), EXERCISES['db-curl'].name);
+    assert.equal(await page.text('.sheet .sheet-text'), 'List your dumbbell weights in Settings to use this exercise.');
+    assert.equal(await page.evaluate(() => document.querySelector('.sheet [data-action=confirm]').disabled), true);
+    await audit('workout-swap-sheet');
+    await page.tap('.sheet .btn-quiet');
+    await sheetsGone();
+
+    // Bench Press already has sets ticked.
+    await openExercise(0);
+    await page.tap('.ex.is-open [data-action=swap]');
+    await sheetOpen();
+    assert.match(await page.text('.sheet .sheet-text'), /already logged a set/);
+    assert.equal(await page.evaluate(() => document.querySelector('.sheet [data-action=confirm]').disabled), true);
+    await page.tap('.sheet .btn-quiet');
+    await sheetsGone();
+
+    // Lat Pulldown to Pull-Up: a bodyweight exercise, so reps only.
+    await openExercise(3);
+    assert.equal(await page.text('.ex.is-open .ex-name'), 'Lat Pulldown');
+    await page.tap('.ex.is-open [data-action=swap]');
+    await sheetOpen();
+    await page.tap('.sheet [data-action=confirm]');
+    await toastText(`Now doing ${EXERCISES['pull-up'].name}`);
+    await sheetsGone();
+    assert.equal(S.swapSlot(expected, 'upper-a', 3), true);
+    assert.equal(await page.text('.ex.is-open .ex-name'), EXERCISES['pull-up'].name);
+    assert.equal(await page.count('.ex.is-open .set-bw'), 2);
+    assert.equal(await page.count('.ex.is-open input[aria-label^="weight for set"]'), 0);
+    assert.deepEqual((await stored()).slotOverrides, { 'upper-a:3': 'pull-up' });
+    await audit('workout-bodyweight');
+  });
+
+  step('summary: duration, sets, outcomes and next targets, as the engine decides them', async () => {
+    await tickEverything();
+    for (const ei of [3, 4, 5]) expected.activeSession.entries[ei].sets.forEach((_, si) => S.toggleSet(expected, ei, si, Date.now()));
+    assert.match(await page.text('.navbar-sub'), /12 of 12 sets$/);
+    assert.equal(await page.count('.rest'), 0, 'no rest timer after the last set');
+    await audit('workout-all-done');
+
+    await page.tap('[data-action=finish]');
+    await waitKey('summary-');
+    const logged = S.finishSession(expected, iso(Date.now()));
+
+    assert.equal(await page.text('.hero-title'), 'Upper A complete');
+    const tiles = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.tile')].map((el) => [el.querySelector('.tile-label').textContent, el.querySelector('.tile-value').textContent])));
+    assert.equal(tiles.Sets, '12 of 12');
+    assert.match(tiles.Duration, /^\d+ min$/);
+    assert.equal(tiles.Volume, `${Math.round(S.sessionSummary(expected, logged).volume).toLocaleString('en-US')} lb`);
+    assert.match(await page.text('.compare'), /^This is your first Upper A\./);
+
+    // What the browser stored is what the engine decides for the same sets.
+    const doc = await stored();
+    assert.equal(doc.sessions.length, 1);
+    assert.deepEqual(decided(doc.sessions[0]), decided(logged));
+    assert.deepEqual(doc.exercises, clone(expected.exercises));
+    assert.equal(doc.rotationIndex, 1);
+    assert.equal(doc.activeSession, null);
+
+    // And what the screen says is that decision in plain words.
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.result')].map((el) => ({
+      exercise: el.dataset.exercise, outcome: el.dataset.outcome, next: el.querySelector('.result-next').textContent,
+    })));
+    assert.deepEqual(rows, logged.entries.map((entry) => ({
+      exercise: entry.exerciseId, outcome: entry.outcome, next: outcomeText(entry, EXERCISES[entry.exerciseId]),
+    })));
+    assert.equal(await page.count('.tabbar'), 0, 'the summary of a workout just finished has no tab bar');
+    await audit('summary');
+
+    await page.tap('[data-action=summary-done]');
+    await waitKey('today');
+    assert.equal(await page.text('.next .card-label'), 'Done for today');
+    assert.equal(await page.text('.next-name'), 'Lower A');
+    assert.equal(await page.text('.week-num'), '1');
+    await shot('today-done');
+  });
+
+  step('dashboard: stat, trend, weekly sets, consistency, records, history; each chart has a tooltip and a table', async () => {
+    await tab('progress');
+    const doc = await stored();
+    assert.equal(await page.text('.eyebrow'), '1 workout logged');
+    assert.equal(await page.text('.stat-num'), '1');
+
+    // Trend: one point so far, labelled with its value.
+    const trend = S.trendSeries(doc, 'bench-press', 'e1rm');
+    assert.equal(await page.text('[data-key="chart-trend"] .card-sub'), 'Best estimated 1RM, lb, by session');
+    assert.equal(await page.text('[data-key="chart-trend"] .end-label'), fmtWeight(Math.round(trend[0].value)));
+    await page.tapAt('[data-key="chart-trend"] svg.plot', 0.5, 0.5);
+    await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .chart.has-tip'));
+    assert.match(await page.text('[data-key="chart-trend"] .tip'), /^\d+(\.\d)? lb\n.+65 lb \u00d7 10, 12$/);
+    await shot('progress-trend-tip');
+    await page.tap('[data-key="chart-trend"] .segment:not(.is-on)');
+    await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .card-sub').textContent === 'Top-set weight, lb, by session');
+    assert.equal(await page.text('[data-key="chart-trend"] .end-label'), '65');
+    await page.tap('[data-key="chart-trend"] [data-action=table]');
+    await page.waitFor(() => document.querySelector('[data-key="chart-trend"] table.data'));
+    assert.equal(await page.count('[data-key="chart-trend"] table.data tbody tr'), 1);
+    await page.tap('[data-key="chart-trend"] [data-action=table]');
+    await page.waitFor(() => document.querySelector('[data-key="chart-trend"] svg.plot'));
+    // A bodyweight exercise is charted by reps, with no choice of measure.
+    await page.evaluate(() => { const select = document.querySelector('[data-key="chart-trend"] select'); select.value = 'pull-up'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .card-sub').textContent === 'Most reps in a set, by session');
+    assert.equal(await page.count('[data-key="chart-trend"] .segment'), 0);
+
+    // Weekly sets by muscle group, against the plan in the brief.
+    const week = S.weekOverview(doc, Date.now());
+    const sets = S.weeklyGroupSets(doc, week.weekStart);
+    assert.deepEqual(sets.planned, { Chest: 6, Back: 12, Shoulders: 7, Arms: 8, Quads: 8, 'Hamstrings and glutes': 9, Calves: 6, Core: 6 });
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-groups"] .bar-row')].map((row) => `${row.querySelector('.bar-label').textContent}: ${row.querySelector('.bar-value').textContent}`)),
+      GROUPS.map((group) => `${group}: ${sets.done[group] || 0} of ${sets.planned[group]}`),
+    );
+    await page.tapAt('[data-key="chart-groups"] svg.plot', 0.3, 1.5 / 8);
+    await page.waitFor(() => document.querySelector('[data-key="chart-groups"] .chart.has-tip'));
+    assert.equal(await page.text('[data-key="chart-groups"] .tip'), `${sets.done.Back} of 12 sets\nBack`);
+    await page.tap('[data-key="chart-groups"] [data-action=table]');
+    await page.waitFor(() => document.querySelectorAll('[data-key="chart-groups"] table.data tbody tr').length === 8);
+    await page.tap('[data-key="chart-groups"] [data-action=table]');
+    await page.waitFor(() => document.querySelector('[data-key="chart-groups"] svg.plot'));
+
+    // Consistency: twelve weeks, this week last.
+    assert.equal(week.weeks.length, 12);
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-weeks"] rect.wk')].map((el) => el.getAttribute('class').match(/wk-\d/)[0])),
+      week.weeks.map((w) => `wk-${Math.min(w.count, 4)}`),
+    );
+    await page.tapAt('[data-key="chart-weeks"] svg.plot', 0.98, 0.3);
+    await page.waitFor(() => document.querySelector('[data-key="chart-weeks"] .chart.has-tip'));
+    assert.equal(await page.text('[data-key="chart-weeks"] .tip'), '1 session\nThis week');
+    await shot('progress-week-tip');
+    await page.tap('[data-key="chart-weeks"] [data-action=table]');
+    await page.waitFor(() => document.querySelectorAll('[data-key="chart-weeks"] table.data tbody tr').length === 12);
+    await audit('progress-tables');
+    await page.tap('[data-key="chart-weeks"] [data-action=table]');
+    await page.waitFor(() => document.querySelector('[data-key="chart-weeks"] svg.plot'));
+    await audit('progress');
+
+    // A first session sets no records. The history list opens the workout again.
+    assert.equal(await page.count('.row-lead.is-star'), 0);
+    await page.tap('[data-action=open-session]');
+    await waitKey('summary-');
+    assert.equal(await page.text('.hero-title'), 'Upper A');
+    assert.equal(await page.count('.tabbar'), 1);
+    await audit('summary-from-history');
+    await page.tap('[data-action=back]');
+    await waitKey('progress');
+  });
+
+  step('program: four days, the plan from the brief, cues for every exercise', async () => {
+    await tab('program');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.day')].map((el) => el.dataset.day)), ['upper-a', 'lower-a', 'upper-b', 'lower-b']);
+    assert.equal(await page.evaluate(() => document.querySelector('.day .pill.is-on')?.closest('.day').dataset.day), 'lower-a');
+    assert.equal(await page.text('.day[data-day="upper-a"] .slot[data-slot="0"] .slot-target'), `${fmtWeight(expected.exercises['bench-press'].target)} lb`);
+    assert.equal(await page.text('.day[data-day="upper-a"] .slot[data-slot="3"] .tag'), 'Alternate');
+    await audit('program');
+
+    await page.tap('.day[data-day="lower-a"] .slot[data-slot="0"]');
+    assert.equal(await sheetOpen(), 'Exercise details');
+    const first = EXERCISES[DAYS[1].slots[0].exercise];
+    assert.equal(await page.text('.sheet .sheet-title'), first.name);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.sheet .cues-list li')].map((el) => el.textContent)), first.cues);
+    assert.ok(first.cues.length >= 2 && first.cues.length <= 4);
+    await audit('program-sheet');
+    await page.tap('.sheet [data-action=cancel]');
+    await sheetsGone();
+  });
+
+  step('settings: equipment, increments and ease-in are stored; version and storage are shown', async () => {
+    await tab('settings');
+    assert.equal(await rowValue('Version'), APP_VERSION);
+    assert.equal(await rowValue('Log'), '1 workout');
+    assert.equal(await rowValue('Last backup'), 'Never');
+    await page.waitFor(() => [...document.querySelectorAll('.row')].some((el) => el.querySelector('.row-title')?.textContent === 'Storage' && ['Protected', 'Not guaranteed'].includes(el.querySelector('.row-value')?.textContent)), { timeout: 8000, what: 'the storage status' });
+    await page.waitFor(() => [...document.querySelectorAll('.row')].some((el) => el.querySelector('.row-title')?.textContent === 'Offline use' && el.querySelector('.row-value')?.textContent === 'Ready'), { timeout: 15000, what: 'the app files to be saved for offline use' });
+    assert.ok((await page.text('#screen')).includes('Removing the Home Screen icon removes the data'));
+    assert.equal(await rowValue('Screen'), `${PHONE.width} \u00d7 ${PHONE.height}`);
+    await audit('settings');
+
+    await page.tap('[data-action=equip-bars]');
+    await waitKey('equipment-bars');
+    await page.tap('button[aria-label="More pairs of 2.5 pound plates"]');
+    await page.waitFor(() => [...document.querySelectorAll('.note')].some((el) => el.textContent === 'Barbell: 45 to 250 lb, smallest step 5 lb.'));
+    await audit('equipment-bars');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    assert.equal(await rowValue('Bars and plates'), '45 lb bar, 6 plate sizes');
+    let doc = await stored();
+    assert.equal(doc.settings.platePairs['2.5'], 1);
+    assert.deepEqual(doc.settings.cable.hornPlates, [2.5, 5]);
+
+    await page.tap('[data-action=equip-cable]');
+    await waitKey('equipment-cable');
+    assert.ok((await page.text('#screen')).includes('Cable: 10 to 227.5 lb, smallest step 2.5 lb.'));
+    await audit('equipment-cable');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+
+    await page.tap('[data-action=equip-dumbbells]');
+    await waitKey('equipment-dumbbells');
+    await page.tap('input[data-field=from]');
+    await page.type('10');
+    await page.tap('input[data-field=to]');
+    await page.type('30');
+    await page.tap('[data-action=add-dumbbells]');
+    await page.waitFor(() => document.querySelectorAll('.chip.is-removable').length === 5);
+    await audit('equipment-dumbbells');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    assert.equal(await rowValue('Dumbbells'), '5 weights');
+    assert.deepEqual((await stored()).settings.dumbbells, [10, 15, 20, 25, 30]);
+
+    // A typed increment replaces the old one.
+    await typeInto('input[aria-label="Standard increase in pounds"]', '2.5');
+    assert.equal((await stored()).settings.increments.standard, 2.5);
+
+    // Ease-in off and on again.
+    await page.tap('.switch:has(input[aria-label="Ease in"])');
+    await page.waitFor(() => document.querySelector('input[aria-label="Ease in"]').checked === false);
+    assert.equal((await stored()).settings.easeIn, false);
+    await page.tap('.switch:has(input[aria-label="Ease in"])');
+    await page.waitFor(() => document.querySelector('input[aria-label="Ease in"]').checked === true);
+
+    // Everything is still there after a reload. Then put the equipment back as the brief has it.
+    doc = await stored();
+    await page.reload();
+    await waitKey('today');
+    assert.deepEqual(await stored(), doc);
+    await tab('settings');
+    await page.tap('[data-action=equip-bars]');
+    await waitKey('equipment-bars');
+    await page.tap('button[aria-label="Fewer pairs of 2.5 pound plates"]');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    await page.tap('[data-action=equip-dumbbells]');
+    await waitKey('equipment-dumbbells');
+    await page.tap('.card .btn-text.is-muted');
+    await page.waitFor(() => document.querySelectorAll('.chip.is-removable').length === 0);
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    await typeInto('input[aria-label="Standard increase in pounds"]', '5');
+    assert.deepEqual((await stored()).settings, defaultDoc().settings);
+  });
+
+  let exportedText = null;
+
+  step('export: through the share sheet where there is one, otherwise as a file to save', async () => {
+    // With a share sheet (as on the phone).
+    await page.evaluate(() => {
+      window.__shared = [];
+      navigator.canShare = (data) => Boolean(data && data.files && data.files.length);
+      navigator.share = async (data) => { window.__shared.push({ name: data.files[0].name, type: data.files[0].type, text: await data.files[0].text() }); };
+    });
+    await page.tap('[data-action=export]');
+    const shared = await page.waitFor(() => window.__shared[0] || null, { timeout: 5000, what: 'the backup to reach the share sheet' });
+    await toastText('Backup exported');
+    assert.match(shared.name, /^workout-backup-\d{4}-\d{2}-\d{2}\.json$/);
+    assert.equal(shared.type, 'application/json');
+    const fromShare = JSON.parse(shared.text);
+    assert.equal(fromShare.schemaVersion, SCHEMA_VERSION);
+    assert.deepEqual(fromShare, await stored(), 'the file holds exactly what is stored');
+    assert.equal(await rowValue('Last backup'), 'today');
+
+    // Without one: a real download.
+    await page.evaluate(() => { navigator.canShare = undefined; });
+    await page.tap('[data-action=export]');
+    assert.equal(await sheetOpen(), 'Save your backup');
+    const link = await page.evaluate(() => { const a = document.querySelector('.sheet a[data-action=download]'); return { name: a.getAttribute('download'), href: a.getAttribute('href') }; });
+    assert.ok(link.href.startsWith(`blob:${origin}/`), link.href);
+    await audit('export-sheet');
+    await page.tap('.sheet a[data-action=download]');
+    let saved = null;
+    for (let i = 0; i < 100 && !saved; i++) {
+      await sleep(100);
+      saved = (await readdir(work)).find((name) => name === link.name) || null;
+    }
+    assert.ok(saved, 'the backup file was saved');
+    await sheetsGone();
+    exportedText = await readFile(join(work, saved), 'utf8');
+    assert.deepEqual(JSON.parse(exportedText), await stored(), 'the saved file holds exactly what is stored');
+  });
+
+  step('erase needs the word typed; a restore from the first screen brings everything back exactly', async () => {
+    const before = await stored();
+    await page.tap('[data-action=erase]');
+    assert.equal(await sheetOpen(), 'Erase all data?');
+    const locked = () => page.evaluate(() => document.querySelector('.sheet [data-action=confirm]').disabled);
+    assert.equal(await locked(), true);
+    await page.tap('.sheet input.field');
+    await page.waitFor(() => document.activeElement === document.querySelector('.sheet input.field'));
+    await page.type('eras');
+    await page.waitFor(() => document.querySelector('.sheet input.field').value === 'eras');
+    assert.equal(await locked(), true);
+    await audit('erase-sheet');
+    await page.type('e');
+    await page.waitFor(() => document.querySelector('.sheet [data-action=confirm]').disabled === false);
+    await page.press('Enter');
+    await page.tap('.sheet [data-action=confirm]');
+    await waitKey('setup-welcome');
+    await toastText('All data erased');
+    assert.deepEqual(await stored(), defaultDoc());
+
+    // A file that is not a backup, and one from a newer version, are refused with a reason.
+    await page.chooseFiles('[data-action=restore]', [await backupFile('notes.json', 'this is not a backup')]);
+    assert.equal(await sheetOpen(), 'Import failed');
+    assert.equal(await page.text('.sheet .sheet-text'), 'This file is not a workout backup.');
+    await page.tap('.sheet [data-action=confirm]');
+    await sheetsGone();
+    await page.chooseFiles('[data-action=restore]', [await backupFile('newer.json', { ...before, schemaVersion: SCHEMA_VERSION + 1 })]);
+    assert.equal(await sheetOpen(), 'Import failed');
+    assert.match(await page.text('.sheet .sheet-text'), /newer version of the app/);
+    await audit('import-failed-sheet');
+    await page.tap('.sheet [data-action=confirm]');
+    await sheetsGone();
+    assert.deepEqual(await stored(), defaultDoc());
+
+    // The real backup.
+    await page.chooseFiles('[data-action=restore]', [await backupFile('exported.json', exportedText)]);
+    assert.equal(await sheetOpen(), 'Restore this backup?');
+    assert.match(await page.text('.sheet .sheet-text'), /holds 1 workout, with your equipment, settings and targets\.$/);
+    await audit('restore-sheet');
+    await page.tap('.sheet [data-action=confirm]');
+    await waitKey('today');
+    await toastText('Backup restored');
+    assert.deepEqual(await stored(), before, 'export then import restores the document exactly');
+    assert.deepEqual(await stored(), JSON.parse(exportedText));
+    await page.reload();
+    await waitKey('today');
+    assert.deepEqual(await stored(), before, 'and it is still there after a reload');
+  });
+
+  /* Eight weeks of training, to give the dashboard something to show. */
+  let history = null;
+
+  step('import replaces the log only after a clear question, and Cancel changes nothing', async () => {
+    history = buildHistory(Date.now());
+    assert.equal(history.sessions.length % 4, 3);
+    const before = await stored();
+    const file = await backupFile('history.json', history);
+    await tab('settings');
+
+    await page.chooseFiles('[data-action=import]', [file]);
+    assert.equal(await sheetOpen(), 'Replace everything on this phone?');
+    assert.ok((await page.text('.sheet .sheet-text')).includes(`holds ${history.sessions.length} workouts. It will replace the 1 workout on this phone`));
+    await audit('import-sheet');
+    await page.tap('.sheet [data-action=cancel]');
+    await sheetsGone();
+    assert.deepEqual(await stored(), before);
+
+    await page.chooseFiles('[data-action=import]', [file]);
+    await sheetOpen();
+    await page.tap('.sheet [data-action=confirm]');
+    await toastText('Backup restored');
+    assert.deepEqual(await stored(), history);
+    assert.equal(await rowValue('Log'), `${history.sessions.length} workouts`);
+  });
+
+  step('dashboard with weeks of history: the trend line, the streak, records and comparisons', async () => {
+    await tab('progress');
+    const week = S.weekOverview(history, Date.now());
+    assert.equal(await page.text('.eyebrow'), `${history.sessions.length} workouts logged`);
+    assert.equal(await page.text('.stat-num'), String(week.thisWeek));
+    assert.ok((await page.text('.stat-sub')).includes(week.streak === 0 ? 'No streak yet' : `${week.streak}-week streak`));
+
+    const logged = S.loggedExercises(history);
+    const trend = S.trendSeries(history, logged[0], 'e1rm');
+    assert.ok(trend.length > 2);
+    assert.equal(await page.evaluate(() => document.querySelector('[data-key="chart-trend"] .series-line').getAttribute('d').split('L').length), trend.length);
+    assert.equal(await page.text('[data-key="chart-trend"] .end-label'), fmtWeight(Math.round(trend[trend.length - 1].value)));
+    assert.equal(await page.count('[data-key="chart-trend"] select option'), logged.length);
+    // A tap further along the line moves the tooltip to another session.
+    await page.tapAt('[data-key="chart-trend"] svg.plot', 0.12, 0.5);
+    await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .chart.has-tip'));
+    const firstTip = await page.text('[data-key="chart-trend"] .tip');
+    await page.tapAt('[data-key="chart-trend"] svg.plot', 0.85, 0.5);
+    await page.waitFor((was) => document.querySelector('[data-key="chart-trend"] .tip').innerText !== was, firstTip);
+    await shot('progress-history-trend');
+
+    // Another exercise, by its picker.
+    const other = logged.find((id) => EXERCISES[id].load === 'bodyweight') || logged[1];
+    await page.evaluate((id) => { const select = document.querySelector('[data-key="chart-trend"] select'); select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); }, other);
+    const otherTrend = S.trendSeries(history, other, 'e1rm');
+    await page.waitFor((n) => document.querySelector('[data-key="chart-trend"] .series-line')?.getAttribute('d').split('L').length === n, otherTrend.length);
+
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-weeks"] rect.wk')].map((el) => el.getAttribute('class').match(/wk-\d/)[0])),
+      week.weeks.map((w) => `wk-${Math.min(w.count, 4)}`),
+    );
+    const met = week.weeks.filter((w) => w.count >= 4).length;
+    assert.equal(await page.text('[data-key="chart-weeks"] .card-sub'), `Last 12 weeks \u00b7 ${met} with all 4 sessions`);
+
+    const records = S.allRecords(history);
+    assert.ok(records.length > 0);
+    assert.equal(await page.count('.row-lead.is-star'), Math.min(30, records.length));
+    assert.equal(await page.evaluate(() => document.querySelector('.row-lead.is-star').closest('.row').querySelector('.row-title').textContent), EXERCISES[records[records.length - 1].exerciseId].name);
+    assert.equal(await page.count('[data-action=open-session]'), 12);
+    await audit('progress-history');
+
+    // The latest workout, compared with the one before it of the same day.
+    await page.tap('[data-action=open-session]');
+    await waitKey('summary-');
+    const latest = history.sessions[history.sessions.length - 1];
+    const sum = S.sessionSummary(history, latest);
+    assert.match(await page.text('.compare'), sum.change == null ? /^Your last / : Math.round(Math.abs(sum.change) * 100) === 0 ? /^Volume is level with your last / : sum.change > 0 ? /^Volume is up \d+% on your last / : /^Volume is down \d+% on your last /);
+    assert.equal(await page.count('.hero ~ .section .row-lead.is-star'), sum.records.length);
+    await audit('summary-history');
+    await page.tap('[data-action=back]');
+    await waitKey('progress');
+
+    // The program shows where every lift now stands.
+    await tab('program');
+    assert.equal(await page.evaluate(() => document.querySelector('.day .pill.is-on')?.closest('.day').dataset.day), S.nextDay(history).id);
+    for (const day of DAYS) {
+      assert.deepEqual(
+        await page.evaluate((id) => [...document.querySelectorAll(`.day[data-day="${id}"] .slot-target`)].map((el) => el.textContent), day.id),
+        S.planDay(history, day).map((p) => (p.exercise.load === 'bodyweight' ? 'Bodyweight' : p.target != null ? `${fmtWeight(p.target)} lb` : 'No target yet')),
+      );
+    }
+    await audit('program-history');
+  });
+
+  step('dark mode and Reduce Motion: the same screens, still sound', async () => {
+    await page.media({ reduce: true, scheme: 'dark' });
+    await tab('today');
+    const colours = await page.evaluate(() => ({ page: getComputedStyle(document.documentElement).backgroundColor, body: getComputedStyle(document.body).backgroundColor }));
+    assert.deepEqual(colours, { page: 'rgb(0, 0, 0)', body: 'rgb(0, 0, 0)' });
+    await audit('today-dark');
+    await tab('progress');
+    await audit('progress-dark');
+    await tab('program');
+    await page.tap('.day[data-day="upper-a"] .slot[data-slot="0"]');
+    await sheetOpen();
+    await audit('program-sheet-dark');
+    await page.tap('.sheet [data-action=cancel]');
+    await sheetsGone();
+    await tab('settings');
+    await audit('settings-dark');
+    await page.media({ reduce: false, scheme: 'light' });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 243, 245)');
+  });
+
+  step('a notch and a home indicator: the content keeps clear of both', async (t) => {
+    const can = await page.safeArea({ top: 62, bottom: 34, left: 0, right: 0 });
+    if (!can) { t.skip('this browser cannot pretend to have a notch'); return; }
+    await tab('today');
+    const boxes = await page.evaluate(() => ({
+      titleTop: document.querySelector('.titlebar').getBoundingClientRect().top,
+      tabLabelBottom: document.querySelector('.tab-label').getBoundingClientRect().bottom,
+      height: window.innerHeight,
+    }));
+    await shot('today-safe-area');
+    await page.safeArea({ top: 0, bottom: 0, left: 0, right: 0 });
+    assert.ok(boxes.titleTop >= 62, `the title starts at ${boxes.titleTop}`);
+    assert.ok(boxes.tabLabelBottom <= boxes.height - 34, `the tab labels end at ${boxes.tabLabelBottom} of ${boxes.height}`);
+  });
+
+  step('a workout left for hours waits on Today instead of opening itself', async () => {
+    const old = clone(history);
+    const started = Date.now() - 7 * 60 * 60 * 1000;
+    S.startSession(old, iso(started));
+    S.toggleSet(old, 0, 0, started + 60000);
+    await tab('settings');
+    await page.chooseFiles('[data-action=import]', [await backupFile('old-workout.json', old)]);
+    await sheetOpen();
+    await page.tap('.sheet [data-action=confirm]');
+    await toastText('Backup restored');
+    // A backup carries a workout in progress with it.
+    assert.deepEqual(await stored(), clone(old));
+    await page.reload();
+    await waitKey('today');
+    assert.equal(await page.text('.next .card-label'), 'In progress');
+    await page.tap('[data-action=resume]');
+    await waitKey('workout');
+    assert.match(await page.text('.navbar-sub'), /^7:0\d:\d\d \u00b7 1 of \d+ sets$/);
+    await audit('workout-hours-old');
+    await page.tap('[data-action=discard]');
+    assert.equal(await sheetOpen(), 'Discard this workout?');
+    await page.tap('.sheet [data-action=confirm]');
+    await waitKey('today');
+    await toastText('Workout discarded');
+    assert.deepEqual(await stored(), history);
+  });
+
+  step('offline: with the server gone, the app reloads and a whole workout is logged', async () => {
+    await page.waitFor((name) => Boolean(navigator.serviceWorker.controller) && caches.keys().then((names) => names.includes(name)), `workout-tracker-${APP_VERSION}`, { timeout: 15000, what: 'the service worker to hold the app' });
+    await server.stop();
+    const mark = browser.requests.length;
+
+    await page.reload();
+    await waitKey('today');
+    // Any address inside the app opens it.
+    await page.goto(`${appUrl}index.html?opened=offline`);
+    await waitKey('today');
+    assert.equal(await page.text('.next-name'), S.nextDay(history).name);
+
+    const expectedDoc = clone(history);
+    await page.tap('[data-action=start]');
+    await waitKey('workout');
+    S.startSession(expectedDoc, iso(Date.now()));
+    await audit('offline-workout');
+    await tickEverything();
+    expectedDoc.activeSession.entries.forEach((entry, ei) => entry.sets.forEach((_, si) => S.toggleSet(expectedDoc, ei, si, Date.now())));
+    await page.tap('[data-action=finish]');
+    await waitKey('summary-');
+    const logged = S.finishSession(expectedDoc, iso(Date.now()));
+
+    // The fourth workout since the last backup asks for one.
+    assert.equal(await page.text('.banner .banner-title'), 'Time for a backup');
+    await audit('offline-summary');
+    await page.tap('[data-action=summary-done]');
+    await waitKey('today');
+
+    await page.reload();
+    await waitKey('today');
+    const doc = await stored();
+    assert.equal(doc.sessions.length, history.sessions.length + 1);
+    assert.deepEqual(decided(doc.sessions[doc.sessions.length - 1]), decided(logged));
+    assert.deepEqual(doc.exercises, clone(expectedDoc.exercises));
+    history = doc;
+
+    // Nothing the app needed came from the network: the only thing that may fail is the look for a newer worker.
+    const failures = browser.requests.slice(mark).filter((request) => request.failed && !/\/sw\.js$/.test(new URL(request.url).pathname));
+    assert.deepEqual(failures.map((request) => `${request.url} (${request.failed})`), []);
+  });
+
+  step('update: a half-published version is refused; a full one waits for the workout to end, then installs when asked', async () => {
+    const worker = (await readFile(fileURLToPath(new URL('../../sw.js', import.meta.url)), 'utf8')).replace(`const VERSION = '${APP_VERSION}'`, `const VERSION = '${NEXT_VERSION}'`);
+    assert.ok(worker.includes(`const VERSION = '${NEXT_VERSION}'`));
+    const version = `export const APP_VERSION = '${NEXT_VERSION}';\n`;
+    const cachesNow = () => page.evaluate(() => caches.keys());
+    const waiting = () => page.evaluate(() => navigator.serviceWorker.getRegistration().then((reg) => Boolean(reg && reg.waiting)));
+    // Follow each new worker the browser finds, from "installing" to wherever it ends.
+    const found = (n, state) => page.waitFor((i, s) => window.__found.length > i && window.__found[i].state === s, n, state, { timeout: 20000, what: `new worker ${n + 1} to be ${state}` });
+
+    // A workout is in progress throughout.
+    server = await startServer({ port, base: BASE, offline: true, files: { 'sw.js': worker } });
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then((reg) => {
+      window.__sameLoad = true;
+      window.__found = [];
+      reg.addEventListener('updatefound', () => {
+        const worker = reg.installing;
+        const entry = { state: worker.state };
+        window.__found.push(entry);
+        worker.addEventListener('statechange', () => { entry.state = worker.state; });
+      });
+      return true;
+    }));
+    await page.tap('[data-action=start]');
+    await waitKey('workout');
+    await page.tap('.ex.is-open .set[data-set="0"] .check');
+    await page.waitFor(() => document.querySelector('.ex.is-open .check.is-done'));
+    await page.tap('[data-action=back]');
+    await waitKey('today');
+
+    // The new worker is published but the files are still the old ones: it must not install.
+    await tab('settings');
+    await page.tap('[data-action=check-update]');
+    await found(0, 'redundant');
+    assert.equal(await waiting(), false);
+    assert.deepEqual(await cachesNow(), [`workout-tracker-${APP_VERSION}`]);
+    assert.equal(await page.count('[data-action=update]'), 0);
+
+    // Now the whole version is there.
+    await server.stop();
+    server = await startServer({ port, base: BASE, offline: true, files: { 'sw.js': worker, 'version.js': version } });
+    await page.tap('[data-action=check-update]');
+    await found(1, 'installed');
+    assert.equal(await waiting(), true);
+    await page.waitFor(() => Boolean(document.querySelector('[data-action=update]')), { timeout: 5000, what: 'the Update button' });
+    assert.equal(await page.evaluate(() => document.querySelector('[data-action=update]').disabled), true);
+    assert.ok((await page.text('#screen')).includes('Finish your workout first'));
+    assert.equal(await rowValue('Version'), APP_VERSION);
+    await audit('settings-update-waiting');
+
+    // Asking anyway does nothing while the workout is open, and nothing reloads.
+    await page.evaluate(() => { window.__app.applyUpdate(); });
+    await toastText('Finish your workout first');
+    await sleep(500);
+    assert.equal(await page.evaluate(() => window.__sameLoad === true), true, 'the page did not reload during the workout');
+    assert.equal(await waiting(), true);
+    await tab('today');
+    assert.equal(await page.count('[data-action=update]'), 0, 'no update prompt on Today during a workout');
+
+    // Finish the workout: now Today offers the update.
+    await page.tap('[data-action=resume]');
+    await waitKey('workout');
+    await page.tap('[data-action=finish-top]');
+    assert.match(await sheetOpen(), /^Finish with \d+ sets not done\?$/);
+    await page.tap('.sheet [data-action=confirm]');
+    await waitKey('summary-');
+    await page.tap('[data-action=summary-done]');
+    await waitKey('today');
+    assert.equal(await page.evaluate(() => window.__sameLoad === true), true);
+    const before = await stored();
+    assert.equal(before.sessions.length, history.sessions.length + 1);
+    await page.waitFor(() => Boolean(document.querySelector('.banner [data-action=update]')), { timeout: 5000, what: 'the update prompt on Today' });
+    assert.equal(await page.text('.banner .banner-title'), 'Update ready');
+    await audit('today-update-ready');
+
+    await page.tap('.banner [data-action=update]');
+    await page.waitFor(() => window.__sameLoad !== true && document.readyState === 'complete' && Boolean(document.getElementById('screen')) && Boolean(window.__app), { timeout: 15000, what: 'the app to restart on the new version' });
+    await waitKey('today');
+    assert.deepEqual(await stored(), before, 'the log is untouched by the update');
+    await tab('settings');
+    assert.equal(await rowValue('Version'), NEXT_VERSION);
+    await page.waitFor((name) => caches.keys().then((names) => names.length === 1 && names[0] === name), `workout-tracker-${NEXT_VERSION}`, { timeout: 8000, what: 'the old saved copy to be removed' });
+    assert.equal(await page.count('[data-action=update]'), 0);
+    await page.tap('[data-action=check-update]');
+    await toastText(`Version ${NEXT_VERSION} is the latest`);
+  });
+
+  step('no request ever left the app\u2019s own address, and the page reported no errors', async () => {
+    // Requests made by the page under test and by the app's service worker.
+    const ours = browser.requests.filter((request) => request.page || (request.from === 'service_worker' && request.owner.startsWith(`${origin}/`)));
+    const outside = ours.filter((request) => {
+      if (request.url.startsWith('data:') || request.url.startsWith('about:')) return false;
+      if (request.url.startsWith('blob:')) return !request.url.startsWith(`blob:${origin}/`);
+      return new URL(request.url).origin !== origin;
+    });
+    assert.deepEqual(outside.map((request) => `${request.from}: ${request.url}`), []);
+    // The recorder really was listening, to the page and to the service worker.
+    assert.ok(ours.filter((request) => request.page).length > 20, 'the page\u2019s requests were recorded');
+    assert.ok(ours.some((request) => request.from === 'service_worker' && /\/styles\.css\?v=/.test(request.url)), 'the service worker\u2019s requests were recorded');
+    // While the server was gone, looking for a newer worker fails. Nothing else may.
+    assert.deepEqual(browser.problems.filter((text) => !/sw\.js/.test(text)), []);
+  });
+
+  // Last, and on its own, so that it reports whatever the steps before it found, even when one of them failed.
+  test('every screen fits the phone: nothing off the side, controls at least 44 by 44, text fields at 16 px or more', () => {
+    auditsReported = true;
+    assert.deepEqual(auditFindings, [], `\n  ${auditFindings.join('\n  ')}`);
+  });
+});

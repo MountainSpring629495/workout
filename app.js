@@ -1,0 +1,639 @@
+/**
+ * The app shell: state, saving, navigation, the rest timer, the sound cue,
+ * the screen wake lock and the service worker.
+ *
+ * Nothing here talks to a server. The only requests the page ever makes are
+ * for its own files, and the Content Security Policy in index.html enforces it.
+ */
+
+import { h, morph, icon, closeAllSheets, toast } from './ui.js';
+import * as store from './storage.js';
+import * as S from './session.js';
+import { defaultDoc } from './model.js';
+import { fmtClock } from './format.js';
+import { APP_VERSION } from './version.js';
+import { setupScreen } from './screens/setup.js';
+import { todayScreen } from './screens/today.js';
+import { workoutScreen } from './screens/workout.js';
+import { summaryScreen } from './screens/summary.js';
+import { progressScreen } from './screens/progress.js';
+import { programScreen } from './screens/program.js';
+import { settingsScreen, equipmentScreen, exportBackup } from './screens/settings.js';
+
+const TABS = [
+  { id: 'today', label: 'Today', icon: 'today', screen: todayScreen },
+  { id: 'progress', label: 'Progress', icon: 'progress', screen: progressScreen },
+  { id: 'program', label: 'Program', icon: 'program', screen: programScreen },
+  { id: 'settings', label: 'Settings', icon: 'settings', screen: settingsScreen },
+];
+
+/** Screens pushed on top of a tab. */
+const ROUTES = { workout: workoutScreen, summary: summaryScreen, equipment: equipmentScreen };
+
+/** A workout opened again within this time comes straight back; an older one waits on Today. */
+const REOPEN_WITHIN_MS = 6 * 60 * 60 * 1000;
+
+const freshUi = () => ({
+  tab: 'today',
+  stack: [],
+  enter: null,
+  enterUntil: 0,
+  setupStep: 0,
+  cuesOpen: {},
+  progress: { exerciseId: null, metric: 'e1rm', table: {} },
+  dumbbellForm: null,
+});
+
+const isField = (el) => Boolean(el) && /^(INPUT|TEXTAREA)$/.test(el.tagName);
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ------------------------------------------------------------------ */
+/* Saving                                                              */
+/* ------------------------------------------------------------------ */
+
+let saveChain = Promise.resolve();
+let saveQueued = false;
+
+function enqueue(work) {
+  saveChain = saveChain.then(work).then(() => {
+    if (!app.storage.ok) {
+      app.storage.ok = true;
+      app.storage.error = null;
+      render();
+    }
+  }, (error) => {
+    app.storage.ok = false;
+    app.storage.error = error && error.name === 'QuotaExceededError'
+      ? 'This phone has no room left to store the log. Free some space, then change anything to try again.'
+      : 'Your last change could not be stored on this phone. Export a backup from Settings if you can.';
+    render();
+  });
+  return saveChain;
+}
+
+/** Write the document. Changes made while a write is waiting share that write. */
+function persist() {
+  if (saveQueued) return saveChain;
+  saveQueued = true;
+  return enqueue(() => {
+    saveQueued = false;
+    return store.save(app.doc);
+  });
+}
+
+async function refreshStorage(request = false) {
+  Object.assign(app.storage, await store.storageStatus({ request }));
+  render();
+}
+
+/* ------------------------------------------------------------------ */
+/* Sound: one short chime when a rest ends                             */
+/* ------------------------------------------------------------------ */
+
+const sound = {
+  ctx: null,
+  playedFor: null,
+
+  /** Must run inside a tap, which is the only time iOS lets audio start. */
+  unlock() {
+    if (!app.doc.settings.timerSound) return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!this.ctx) {
+        // "ambient" mixes with music from other apps and follows the silent switch.
+        if (navigator.audioSession) { try { navigator.audioSession.type = 'ambient'; } catch { /* not settable */ } }
+        this.ctx = new Ctx();
+      }
+      if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    } catch { /* no sound on this device */ }
+  },
+
+  chime() {
+    const ctx = this.ctx;
+    if (!ctx || !app.doc.settings.timerSound) return;
+    const play = () => {
+      const start = ctx.currentTime + 0.03;
+      for (const [frequency, at] of [[880, 0], [1318.5, 0.17]]) {
+        const tone = ctx.createOscillator();
+        const level = ctx.createGain();
+        tone.type = 'sine';
+        tone.frequency.value = frequency;
+        level.gain.setValueAtTime(0.0001, start + at);
+        level.gain.exponentialRampToValueAtTime(0.28, start + at + 0.02);
+        level.gain.exponentialRampToValueAtTime(0.0001, start + at + 0.34);
+        tone.connect(level);
+        level.connect(ctx.destination);
+        tone.start(start + at);
+        tone.stop(start + at + 0.36);
+      }
+    };
+    try {
+      if (ctx.state === 'running') play();
+      else ctx.resume().then(play).catch(() => {});
+    } catch { /* stay silent */ }
+  },
+
+  /** After the app comes back to the front, the audio may need restarting. */
+  wake() {
+    if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Screen wake lock: keep the display on during a workout              */
+/* ------------------------------------------------------------------ */
+
+const wake = {
+  lock: null,
+  wanted: false,
+  asking: false,
+
+  async want(wanted) {
+    this.wanted = wanted;
+    if (!('wakeLock' in navigator)) return;
+    if (!wanted) {
+      const lock = this.lock;
+      this.lock = null;
+      if (lock) lock.release().catch(() => {});
+      return;
+    }
+    if (this.lock || this.asking || document.visibilityState !== 'visible') return;
+    this.asking = true;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      lock.addEventListener('release', () => { if (this.lock === lock) this.lock = null; });
+      if (this.wanted) this.lock = lock; else lock.release().catch(() => {});
+    } catch { /* the phone said no; the workout carries on */ }
+    this.asking = false;
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* The app object the screens work with                                */
+/* ------------------------------------------------------------------ */
+
+const app = {
+  version: APP_VERSION,
+  doc: defaultDoc(),
+  ui: freshUi(),
+  storage: { ok: true, error: null, supported: true, persisted: null, usage: null, recovered: false, damaged: false },
+  sw: { supported: 'serviceWorker' in navigator, ready: false, waiting: false, reloading: false, reg: null },
+  standalone: false,
+
+  /** The clock. Tests replace it to move time. */
+  now: () => Date.now(),
+
+  /** Change the document, save it, redraw. Returns what `fn` returns. */
+  update(fn) {
+    const result = fn(app.doc);
+    persist();
+    render();
+    return result;
+  },
+
+  /** Change something that is only on screen, then redraw. */
+  view(fn) {
+    const result = fn(app.ui);
+    render();
+    return result;
+  },
+
+  render,
+
+  /** Resolves when every change so far has been written. */
+  idle: () => saveChain,
+
+  /** Say how the next screen arrives: 'push', 'pop' or 'tab'. */
+  entering(kind) {
+    app.ui.enter = kind;
+    app.ui.enterUntil = performance.now() + 450;
+  },
+
+  go(route) {
+    app.ui.stack.push(route);
+    app.entering('push');
+    render();
+  },
+
+  back() {
+    app.ui.stack.pop();
+    app.entering('pop');
+    render();
+  },
+
+  home(tab = 'today') {
+    app.ui.stack = [];
+    app.ui.tab = tab;
+    app.entering('pop');
+    render();
+  },
+
+  tab(id) {
+    const pushed = app.ui.stack.length > 0;
+    if (app.ui.tab === id && !pushed) {
+      const main = document.getElementById('screen');
+      if (main) main.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+      return;
+    }
+    app.entering(app.ui.tab === id ? 'pop' : 'tab');
+    app.ui.stack = [];
+    app.ui.tab = id;
+    render();
+    if (id === 'settings') refreshStorage();
+  },
+
+  afterSetup() {
+    app.ui.tab = 'today';
+    app.ui.stack = [];
+    app.ui.setupStep = 0;
+    render();
+    refreshStorage(true);
+  },
+
+  startWorkout() {
+    sound.unlock();
+    if (!app.doc.activeSession) {
+      app.update((doc) => { S.startSession(doc, new Date(app.now()).toISOString()); });
+    }
+    app.openWorkout();
+  },
+
+  openWorkout() {
+    sound.unlock();
+    app.ui.stack = [{ name: 'workout' }];
+    app.entering('push');
+    render();
+  },
+
+  toggleSet(entryIndex, setIndex) {
+    sound.unlock();
+    const result = app.update((doc) => S.toggleSet(doc, entryIndex, setIndex, app.now()));
+    if (result.allDone) revealFinish();
+    return result;
+  },
+
+  finishWorkout() {
+    let session = null;
+    app.update((doc) => {
+      session = S.finishSession(doc, new Date(app.now()).toISOString());
+      app.ui.tab = 'today';
+      app.ui.stack = session ? [{ name: 'summary', id: session.id, fresh: true }] : [];
+      app.entering(session ? 'push' : 'pop');
+    });
+    return session;
+  },
+
+  discardWorkout() {
+    app.update((doc) => {
+      S.discardSession(doc);
+      app.ui.tab = 'today';
+      app.ui.stack = [];
+      app.entering('pop');
+    });
+    toast('Workout discarded');
+  },
+
+  extendRest(seconds) {
+    app.update((doc) => S.extendRest(doc, seconds));
+  },
+
+  skipRest() {
+    app.update((doc) => S.clearRest(doc));
+  },
+
+  /** Play the chime once, so the owner can hear what the setting does. */
+  previewSound() {
+    sound.unlock();
+    sound.chime();
+  },
+
+  exportBackup: () => exportBackup(app),
+
+  /** Replace everything with an imported backup. The old document stays as the previous copy. */
+  replaceDoc(doc) {
+    closeAllSheets();
+    app.doc = S.repairDoc(doc);
+    const tab = app.ui.tab;
+    app.ui = freshUi();
+    app.ui.tab = tab;
+    Object.assign(app.storage, { recovered: false, damaged: false });
+    persist();
+    render();
+    refreshStorage();
+  },
+
+  /** Remove every workout, target and setting, and start setup again. */
+  eraseAll() {
+    closeAllSheets();
+    app.doc = defaultDoc();
+    app.ui = freshUi();
+    Object.assign(app.storage, { recovered: false, damaged: false });
+    enqueue(() => store.replaceAll(app.doc));
+    render();
+    toast('All data erased');
+  },
+
+  /** Switch to a downloaded update. Never during a workout. */
+  applyUpdate() {
+    if (app.doc.activeSession) { toast('Finish your workout first'); return; }
+    const waiting = app.sw.reg && app.sw.reg.waiting;
+    if (!waiting) { app.sw.waiting = false; render(); return; }
+    app.sw.reloading = true;
+    saveChain.then(() => waiting.postMessage('skip-waiting'));
+  },
+
+  async checkForUpdate() {
+    const reg = app.sw.reg;
+    if (!reg) { toast('Updates are not available in this browser'); return; }
+    try {
+      await reg.update();
+    } catch {
+      toast('Could not check. You may be offline.');
+      return;
+    }
+    if (reg.waiting) toast('Update ready');
+    else if (reg.installing) toast('Downloading an update');
+    else toast(`Version ${APP_VERSION} is the latest`);
+  },
+
+  /** Width available to a chart inside a card. */
+  chartWidth() {
+    const frame = document.getElementById('frame');
+    return Math.max(240, Math.min(frame ? frame.clientWidth : 402, 560) - 64);
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Drawing                                                             */
+/* ------------------------------------------------------------------ */
+
+let root = null;
+let shownKey = null;
+let shownOpen = null;
+const scrollMemo = new Map();
+
+function errorScreen(error) {
+  return {
+    key: 'error',
+    body: h('div', { class: 'empty' },
+      h('h1', { class: 'title' }, 'Something went wrong'),
+      h('p', { class: 'lead' }, 'This screen could not be shown. Your log is still stored on this phone.'),
+      h('p', { class: 'fineprint' }, String((error && error.message) || error)),
+      h('div', { class: 'footer-actions' },
+        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => { app.ui = freshUi(); render(); } }, 'Back to Today'),
+        h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => app.exportBackup() }, 'Export backup'))),
+  };
+}
+
+function currentScreen() {
+  const { doc, ui } = app;
+  if (!doc.setupComplete) return { id: 'setup', tabs: false, screen: setupScreen(app) };
+  const top = ui.stack[ui.stack.length - 1];
+  if (top && ROUTES[top.name]) {
+    const tabs = top.name === 'equipment' || (top.name === 'summary' && !top.fresh);
+    return { id: top.name, tabs, screen: ROUTES[top.name](app, top) };
+  }
+  const tab = TABS.find((t) => t.id === ui.tab) || TABS[0];
+  return { id: tab.id, tabs: true, screen: tab.screen(app) };
+}
+
+function tabBar() {
+  const active = Boolean(app.doc.activeSession);
+  return h('nav', { class: 'tabbar', key: 'tabbar', 'aria-label': 'Sections' },
+    TABS.map((tab) => {
+      const on = tab.id === app.ui.tab;
+      return h('button', {
+        class: `tab${on ? ' is-on' : ''}`, type: 'button', 'aria-current': on ? 'page' : null,
+        dataset: { tab: tab.id }, onclick: () => app.tab(tab.id),
+      },
+      h('span', { class: 'tab-icon' }, icon(tab.icon, 26), tab.id === 'today' && active ? h('span', { class: 'tab-dot' }) : null),
+      h('span', { class: 'tab-label' }, tab.label));
+    }));
+}
+
+/** Bring the open exercise to the top of the list, under the title bar. */
+function revealOpenCard(smooth) {
+  const main = document.getElementById('screen');
+  const card = main && main.querySelector('.ex.is-open');
+  if (!card) return;
+  const bar = main.querySelector('.navbar');
+  const top = main.scrollTop + card.getBoundingClientRect().top - main.getBoundingClientRect().top - (bar ? bar.offsetHeight : 0) - 12;
+  main.scrollTo({ top: Math.max(0, top), behavior: smooth && !reducedMotion() ? 'smooth' : 'auto' });
+}
+
+function revealFinish() {
+  const main = document.getElementById('screen');
+  if (main) main.scrollTo({ top: main.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
+}
+
+function render() {
+  if (!root) return;
+  let view;
+  try {
+    view = currentScreen();
+  } catch (error) {
+    console.error(error);
+    view = { id: 'error', tabs: false, screen: errorScreen(error) };
+  }
+  const { screen } = view;
+  const key = screen.key || view.id;
+  const entering = app.ui.enter && app.ui.enterUntil > performance.now() ? app.ui.enter : null;
+
+  const live = document.getElementById('screen');
+  if (live && shownKey != null) scrollMemo.set(shownKey, live.scrollTop);
+
+  root = morph(root, h('div', { class: 'app', id: 'app' },
+    h('main', { class: `screen screen-${view.id}${entering ? ` enter-${entering}` : ''}`, id: 'screen', key }, screen.body),
+    screen.bottom ? h('div', { class: `bottom bottom-${view.id}`, key: `bottom-${view.id}` }, screen.bottom) : null,
+    view.tabs ? tabBar() : null));
+
+  const active = app.doc.activeSession;
+  const inWorkout = view.id === 'workout' && Boolean(active);
+  const changed = key !== shownKey;
+  if (changed) {
+    shownKey = key;
+    const remembered = entering === 'push' ? 0 : scrollMemo.get(key) || 0;
+    if (remembered) document.getElementById('screen').scrollTop = remembered;
+  }
+  if (inWorkout) {
+    if (changed) { if (active.open > 0) revealOpenCard(false); } else if (active.open !== shownOpen) revealOpenCard(true);
+    shownOpen = active.open;
+  } else {
+    shownOpen = null;
+  }
+
+  wake.want(inWorkout);
+  ticker.run(inWorkout);
+}
+
+/* ------------------------------------------------------------------ */
+/* The clock: elapsed time and the rest timer, from timestamps         */
+/* ------------------------------------------------------------------ */
+
+const ticker = {
+  id: 0,
+  phase: 'none',
+
+  run(on) {
+    if (on) {
+      this.phase = S.restView(app.doc.activeSession, app.now()).phase;
+      if (!this.id) this.id = setInterval(() => this.tick(), 250);
+    } else if (this.id) {
+      clearInterval(this.id);
+      this.id = 0;
+    }
+  },
+
+  tick() {
+    const active = app.doc.activeSession;
+    if (!active) return;
+    const now = app.now();
+    const rest = S.restView(active, now);
+
+    const ended = active.rest && now >= active.rest.endsAt ? active.rest.endsAt : null;
+    if (ended != null && sound.playedFor !== ended) {
+      sound.playedFor = ended;
+      if (document.visibilityState === 'visible' && now - ended < 1500) sound.chime();
+    }
+
+    if (rest.phase !== this.phase) {
+      // The "rest is over" cue has had its time: clear the stored timer.
+      if (rest.phase === 'none' && active.rest) app.update((doc) => S.clearRest(doc));
+      else render();
+      return;
+    }
+
+    const elapsed = document.getElementById('elapsed');
+    if (elapsed) {
+      const text = fmtClock((now - Date.parse(active.startedAt)) / 1000);
+      if (elapsed.textContent !== text) elapsed.textContent = text;
+    }
+    if (rest.phase === 'running') {
+      const time = document.getElementById('rest-time');
+      const fill = document.getElementById('rest-fill');
+      const text = fmtClock(rest.remaining);
+      if (time && time.textContent !== text) time.textContent = text;
+      if (fill) fill.style.transform = `scaleX(${rest.fraction.toFixed(4)})`;
+    }
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Offline: the service worker and its updates                         */
+/* ------------------------------------------------------------------ */
+
+function watchServiceWorker() {
+  if (!app.sw.supported) return;
+  const container = navigator.serviceWorker;
+  // The page reloads for an update only when the owner asked for it.
+  container.addEventListener('controllerchange', () => { if (app.sw.reloading) window.location.reload(); });
+  container.register('sw.js').then((reg) => {
+    app.sw.reg = reg;
+    const noteWaiting = () => {
+      const waiting = Boolean(reg.waiting && container.controller);
+      if (waiting !== app.sw.waiting) { app.sw.waiting = waiting; render(); }
+    };
+    const track = (worker) => { if (worker) worker.addEventListener('statechange', noteWaiting); };
+    noteWaiting();
+    track(reg.installing);
+    reg.addEventListener('updatefound', () => track(reg.installing));
+  }).catch(() => {
+    app.sw.supported = false;
+    render();
+  });
+  // "Ready" means the app's files really are saved on this phone, not just that a worker is running.
+  container.ready
+    .then(() => caches.keys())
+    .then((names) => {
+      app.sw.ready = names.some((name) => name.startsWith('workout-tracker-'));
+      render();
+    })
+    .catch(() => {});
+}
+
+/**
+ * The phone looks for a new version when the app is opened. An app left in the
+ * background for days is never "opened", so look again when it comes back to
+ * the front, at most once an hour. Finding one only shows "Update ready".
+ */
+let lookedForUpdateAt = Date.now();
+function lookForUpdate() {
+  const reg = app.sw.reg;
+  if (!reg || Date.now() - lookedForUpdateAt < 60 * 60 * 1000) return;
+  lookedForUpdateAt = Date.now();
+  reg.update().catch(() => { /* offline: try again next time */ });
+}
+
+/* ------------------------------------------------------------------ */
+/* Start                                                               */
+/* ------------------------------------------------------------------ */
+
+function listen() {
+  // Tapping away from a number field closes the keypad; tapping away from a chart hides its tooltip.
+  document.addEventListener('pointerdown', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const field = document.activeElement;
+    if (isField(field) && field !== target && !(target && target.closest('label'))) field.blur();
+    if (!(target && target.closest('.chart'))) {
+      for (const chart of document.querySelectorAll('.chart.has-tip')) chart.classList.remove('has-tip');
+    }
+  }, true);
+
+  // No long-press menu on controls.
+  document.addEventListener('contextmenu', (event) => { if (!isField(event.target)) event.preventDefault(); });
+
+  // iOS can leave the page shifted after the keypad closes.
+  document.addEventListener('focusout', () => setTimeout(() => {
+    const el = document.activeElement;
+    if (!isField(el) && !(el && el.tagName === 'SELECT')) window.scrollTo(0, 0);
+  }, 80));
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    sound.wake();
+    render();
+    lookForUpdate();
+  });
+
+  let frame = 0;
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(render);
+  });
+
+  const standalone = window.matchMedia('(display-mode: standalone)');
+  const noteStandalone = () => { app.standalone = standalone.matches || navigator.standalone === true; };
+  noteStandalone();
+  standalone.addEventListener('change', () => { noteStandalone(); render(); });
+}
+
+async function boot() {
+  listen();
+  try {
+    const loaded = await store.load();
+    if (loaded.doc) app.doc = S.repairDoc(loaded.doc);
+    app.storage.recovered = loaded.recovered;
+    app.storage.damaged = loaded.damaged;
+    // Put the recovered copy back as the current one straight away.
+    if (loaded.recovered) persist();
+  } catch {
+    app.storage.ok = false;
+    app.storage.error = 'This browser will not store data for the app, so nothing is kept after you close it.';
+  }
+
+  const active = app.doc.activeSession;
+  if (active && app.doc.setupComplete && app.now() - Date.parse(active.startedAt) < REOPEN_WITHIN_MS) {
+    app.ui.stack = [{ name: 'workout' }];
+  }
+
+  root = document.getElementById('app');
+  render();
+  refreshStorage(true);
+  watchServiceWorker();
+}
+
+// For the browser tests, and handy in the console.
+window.__app = app;
+
+boot();

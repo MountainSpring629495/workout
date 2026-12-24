@@ -1,0 +1,106 @@
+# Workout tracker
+
+An offline workout tracker that runs as a Home Screen web app on an iPhone. It prescribes a fixed four-day program, records every set, decides when to add weight, and shows progress after each workout and on a dashboard.
+
+Everything happens on the phone. There is no account, no server and no analytics, and the app makes no request to any other site: the page's Content Security Policy allows only its own address, and the tests fail if anything tries.
+
+**This repository is public and holds only the app. The training log lives in the phone's storage and must never be added here.** A backup exported from the app is a training log. `.gitignore` leaves out files named like one, and a test fails if one turns up.
+
+## How it is built
+
+Plain HTML, CSS and JavaScript modules. No build step and no run-time dependencies, so the files in this repository are exactly the files the phone runs.
+
+| File | What it holds |
+|---|---|
+| `index.html`, `styles.css` | The page and its styles |
+| `engine.js` | The calculation rules: loadable weights, progression, warm-ups, records, weeks and streaks. No screen, storage or clock |
+| `program.js` | The four days, their exercises, setup lines and technique cues |
+| `model.js`, `storage.js` | The stored document, its checks and migrations, and reading and writing it on the phone |
+| `session.js` | A workout in progress: sets, rest timer, swaps, finishing |
+| `app.js`, `ui.js`, `screens/` | The screens and what they do |
+| `charts.js`, `format.js` | The dashboard's charts and the words and numbers on screen |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Offline use and the Home Screen icon |
+| `version.js` | The app version shown in Settings |
+| `tests/`, `tools/` | Tests and development tools. Not used by the app |
+| `CUES.md` | Every exercise's setup line and cues, laid out for review |
+
+## Run it on a computer
+
+Node.js is the only tool needed, and only for development. The app was built and tested with version 26.
+
+```
+npm run serve
+```
+
+The app is then at `http://localhost:4173`. The server behind that command takes options when it is started directly:
+
+- `node tools/serve.mjs --base /workout/` serves the app under a sub-path, the way GitHub Pages does.
+- `node tools/serve.mjs --offline` uses the real service worker. Without it, an edited file always shows on reload.
+- `node tools/serve.mjs --lan` also answers other devices on the same Wi-Fi and prints the address to open on the phone. Windows may ask whether to let Node through its firewall. This is for a first look before the app is published: over plain http the phone cannot save the app for offline use, and what is logged there stays in that preview.
+
+## Tests
+
+```
+npm test
+```
+
+Unit tests: every worked example and rule of the calculation engine, the program, a workout from start to finish, the stored document, the wording, and checks on the files themselves (the offline file list is complete, the versions agree, every address is relative, nothing can call another site, nothing personal is in the repository).
+
+```
+npm run test:ui
+```
+
+Drives the whole app in a browser set up like the phone: 402 by 874, device scale 3, touch. It goes through first-run setup, a full workout, the summary, the dashboard, resuming after a reload, backup and restore, dark mode, working with the server gone, and installing an update. It fails on any request that leaves the app's own address, and on any control smaller than 44 by 44.
+
+It uses a Chromium-family browser already on the computer and downloads nothing: Edge or Chrome, or on Windows the WebView2 runtime when neither can be started.
+
+| Variable | Use |
+|---|---|
+| `BROWSER_PATH` | The browser to start, when it is not found by itself |
+| `BROWSER_DEBUG_URL` | A browser that is already running with remote debugging, for example `http://127.0.0.1:9222` |
+| `UI_ENGINE=webview2` | On Windows, go straight to the WebView2 runtime |
+| `WEBVIEW2_SDK` | The folder holding the WebView2 SDK files, when they are not found by themselves |
+| `UI_SHOTS` | A folder to save a screenshot of every screen into |
+
+**What these tests do not cover.** They run on the Chromium engine, not on WebKit, which is what Safari and every iPhone browser use. Nothing here has been run on WebKit. The test that counts is on the phone:
+
+1. Install from Safari, and leave "Open as Web App" on.
+2. Switch on airplane mode and open the app from the Home Screen.
+3. Complete a workout.
+4. Close the app in the middle of a workout and open it again.
+5. Export a backup.
+6. Look at the tab bar and the status area in light and in dark.
+7. In Settings, under "On this phone", check that Storage reads "Protected" and note what Screen reads. The app is drawn for 402 by 874.
+
+## Publish it
+
+The app is a GitHub Pages project site, served from this repository as it stands.
+
+1. Put these files on the `main` branch of a public repository.
+2. In the repository, open **Settings**, then **Pages**.
+3. Under **Build and deployment**, set **Source** to **Deploy from a branch**, choose `main` and `/ (root)`, and **Save**.
+4. The site appears at `https://<username>.github.io/<repository>/`.
+5. On the phone, open that address in Safari, choose Share, then Add to Home Screen, and leave "Open as Web App" on. Open it once while online; after that it works without a connection.
+
+The empty `.nojekyll` file tells GitHub Pages to serve the files untouched.
+
+Commits in a public repository show their author's name and email address. GitHub can keep the address private (in the account's email settings); switch that on before the first commit.
+
+## Release a new version
+
+1. Give `APP_VERSION` in `version.js` and `VERSION` in `sw.js` the same new number. The phone only notices a release when this number changes.
+2. If a file was added to or removed from the app, update the `ASSETS` list in `sw.js`.
+3. Run `npm test` and `npm run test:ui`. The unit tests fail if the two versions differ or the list is wrong.
+4. Push to `main`.
+
+The phone finds the new version the next time the app is opened with a connection, downloads it in the background, and shows "Update ready". It never restarts by itself, and the Update button is switched off while a workout is in progress.
+
+## Change the program or the cues
+
+Edit `program.js`, then run `npm run cues` to rewrite `CUES.md`. A test fails while the two disagree.
+
+The log stores each exercise by its id. Changing a name, a setup line or a cue is safe. Changing or removing an id leaves the old workouts in the log and on their summaries, but takes that exercise off the dashboard and starts its progression again under the new id.
+
+## Data
+
+One versioned JSON document in the phone's IndexedDB, written after every change, with the previous good copy kept beside it. `model.js` checks and migrates it; a backup is the same document as a file. Removing the Home Screen icon removes the data, so the app asks for a backup after every fourth workout.

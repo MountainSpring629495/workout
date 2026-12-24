@@ -1,0 +1,9 @@
+# This repository is public. A backup exported from the app is a training log
+# and must never be committed.
+workout-backup-*.json
+
+# Settings a Claude session keeps for one computer: they can name its folders
+.claude/settings.local.json
+
+# Tooling that is not part of the app
+node_modules/

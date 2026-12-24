@@ -1,0 +1,104 @@
+/** Program: the four days with current targets, cues and alternates. */
+
+import { h, icon, openSheet, toast } from '../ui.js';
+import * as S from '../session.js';
+import { DAYS, EXERCISES, LOAD_LABEL } from '../program.js';
+import { fmtClock, fmtMinutes, lb, setsText, breakdownText, fmtDate } from '../format.js';
+import * as E from '../engine.js';
+import { titleBar } from './parts.js';
+
+function targetText(plan) {
+  if (plan.exercise.load === 'bodyweight') return 'Bodyweight';
+  return plan.target != null ? lb(plan.target) : 'No target yet';
+}
+
+function exerciseSheet(app, dayId, slotIndex) {
+  openSheet((close) => {
+    const doc = app.doc;
+    const day = DAYS.find((d) => d.id === dayId);
+    const plan = S.planSlot(doc, day, slotIndex);
+    const ex = plan.exercise;
+    const { sets, lo, hi, rest } = plan.prescribed;
+    const facts = [
+      ['Sets and reps', `${sets} \u00d7 ${lo}\u2013${hi}${ex.perSide ? ' per side' : ''}`],
+      ['Rest', fmtClock(rest)],
+      ['Load', LOAD_LABEL[ex.load]],
+    ];
+    if (ex.load !== 'bodyweight') {
+      if (plan.target != null) {
+        const how = breakdownText(E.plateBreakdown(ex.load, plan.target, doc.settings));
+        facts.push(['Target', how ? `${lb(plan.target)} \u00b7 ${how}` : lb(plan.target)]);
+        if (plan.step.atMax) facts.push(['Goal', 'The heaviest weight you can load, so add reps']);
+        else if (plan.step.stepTooLarge) facts.push(['Goal', `Next weight up is ${lb(plan.step.W2)}, too big a jump. Smaller plates would help.`]);
+        else facts.push(['Goal', `${plan.step.repGoal} reps on every set, then ${lb(plan.step.W2)}`]);
+      } else {
+        facts.push(['Target', 'Set by your first session']);
+      }
+    } else {
+      facts.push(['Goal', `${hi} reps on every set`]);
+    }
+    if (plan.last) facts.push(['Last time', `${setsText(plan.last.entry.sets, ex.load === 'bodyweight')} \u00b7 ${fmtDate(plan.last.session.startedAt, { day: 'numeric', month: 'short' })}`]);
+
+    const other = plan.swapped ? EXERCISES[plan.slot.exercise] : plan.alternate;
+    const active = doc.activeSession?.dayId === dayId ? doc.activeSession : null;
+    const started = Boolean(active?.entries.find((e) => e.slot === slotIndex)?.sets.some((set) => set.doneAt));
+    let blocked = null;
+    if (started) blocked = 'A set of this exercise is already logged in the workout in progress.';
+    else if (other && !plan.swapped && !plan.alternateAvailable) blocked = 'List your dumbbell weights in Settings to use it.';
+
+    return [
+      h('p', { class: 'sheet-kicker' }, `${day.name} \u00b7 ${ex.group}`),
+      h('h2', { class: 'sheet-title' }, ex.name),
+      h('p', { class: 'sheet-text' }, h('strong', null, 'Setup: '), ex.setup),
+      h('ul', { class: 'cues-list' }, ex.cues.map((cue) => h('li', null, cue))),
+      h('dl', { class: 'facts is-sheet' }, facts.map(([term, value]) => h('div', { class: 'fact' }, h('dt', null, term), h('dd', null, value)))),
+      other ? h('div', { class: 'swap-card' },
+        h('p', { class: 'swap-label' }, plan.swapped ? 'Original exercise' : 'Alternate'),
+        h('p', { class: 'swap-name' }, other.name),
+        h('p', { class: 'swap-setup' }, blocked || other.setup),
+        h('button', {
+          class: 'btn btn-fill btn-small', type: 'button', disabled: Boolean(blocked), dataset: { action: 'swap' },
+          onclick: () => {
+            let ok = false;
+            app.update((d) => { ok = S.swapSlot(d, dayId, slotIndex); });
+            close();
+            if (ok) toast(`${day.name} now uses ${other.name}`);
+          },
+        }, icon('swap', 18), plan.swapped ? 'Switch back' : 'Use this instead')) : null,
+      h('div', { class: 'sheet-actions' },
+        h('button', { class: 'btn btn-quiet', type: 'button', dataset: { action: 'cancel' }, onclick: () => close() }, 'Close')),
+    ];
+  }, { label: 'Exercise details' });
+}
+
+function dayCard(app, day, isNext) {
+  const plan = S.planDay(app.doc, day);
+  const sets = plan.reduce((n, p) => n + p.prescribed.sets, 0);
+  return h('section', { class: 'card day', key: `day-${day.id}`, dataset: { day: day.id } },
+    h('div', { class: 'day-head' },
+      h('div', null,
+        h('h2', { class: 'day-name' }, day.name),
+        h('p', { class: 'card-sub' }, `${day.focus} \u00b7 ${sets} sets \u00b7 about ${fmtMinutes(S.dayEstimateMinutes(app.doc, day))}`)),
+      isNext ? h('span', { class: 'pill is-on' }, 'Next') : null),
+    h('ol', { class: 'slots' }, plan.map((p, i) => h('li', null,
+      h('button', { class: 'slot', type: 'button', dataset: { slot: i }, onclick: () => exerciseSheet(app, day.id, i) },
+        h('span', { class: 'slot-no' }, String(i + 1)),
+        h('span', { class: 'slot-text' },
+          h('span', { class: 'slot-name' }, p.exercise.name, p.swapped ? h('span', { class: 'tag' }, 'Alternate') : null),
+          h('span', { class: 'slot-sub' }, `${p.prescribed.sets} \u00d7 ${p.prescribed.lo}\u2013${p.prescribed.hi}${p.exercise.perSide ? ' per side' : ''} \u00b7 rest ${fmtClock(p.prescribed.rest)}`)),
+        h('span', { class: `slot-target${p.target == null && p.exercise.load !== 'bodyweight' ? ' is-empty' : ''}` }, targetText(p)),
+        h('span', { class: 'row-chevron' }, icon('right', 18)))))));
+}
+
+export function programScreen(app) {
+  const next = S.nextDay(app.doc);
+  const easing = app.doc.settings.easeIn && DAYS.some((day) => S.completionsOf(app.doc, day.id) < 2);
+  return {
+    body: [
+      titleBar({ title: 'Program', eyebrow: 'Four days, upper and lower' }),
+      h('p', { class: 'lead is-page' }, 'Each muscle group is trained twice a week. Tap an exercise for its cues, its target and its alternate.'),
+      easing ? h('p', { class: 'note is-page' }, 'Ease-in is on: until a day has been done twice, its 3-set exercises show 2 sets.') : null,
+      DAYS.map((day) => dayCard(app, day, day.id === next.id)),
+    ],
+  };
+}
