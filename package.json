@@ -9,6 +9,7 @@
     "test:ui": "node tests/ui/run.mjs",
     "serve": "node tools/serve.mjs",
     "icons": "node tools/make-icons.mjs",
-    "cues": "node tools/list-cues.mjs"
+    "cues": "node tools/list-cues.mjs",
+    "deploy": "git push origin main main:gh-pages"
   }
 }

@@ -74,24 +74,25 @@ It uses a Chromium-family browser already on the computer and downloads nothing:
 
 ## Publish it
 
-The app is a GitHub Pages project site, served from this repository as it stands.
+The app is a GitHub Pages project site, served from this repository as it stands, at https://mountainspring629495.github.io/workout/.
+
+GitHub serves the site from the `gh-pages` branch, which is kept identical to `main`. GitHub Pages switched itself on the first time a branch with that name was pushed, so nothing was set by hand in the repository's settings. To publish a copy from another repository:
 
 1. Put these files on the `main` branch of a public repository.
-2. In the repository, open **Settings**, then **Pages**.
-3. Under **Build and deployment**, set **Source** to **Deploy from a branch**, choose `main` and `/ (root)`, and **Save**.
-4. The site appears at `https://<username>.github.io/<repository>/`.
-5. On the phone, open that address in Safari, choose Share, then Add to Home Screen, and leave "Open as Web App" on. Open it once while online; after that it works without a connection.
+2. Run `npm run deploy`. It pushes `main`, and the same commit to a branch called `gh-pages`.
+3. The site appears at `https://<username>.github.io/<repository>/`, usually within a few minutes. If it does not, open **Settings**, then **Pages**, in the repository, set **Source** to **Deploy from a branch**, choose `gh-pages` and `/ (root)`, and **Save**.
+4. On the phone, open that address in Safari, choose Share, then Add to Home Screen, and leave "Open as Web App" on. Open it once while online; after that it works without a connection.
 
 The empty `.nojekyll` file tells GitHub Pages to serve the files untouched.
 
-Commits in a public repository show their author's name and email address. GitHub can keep the address private (in the account's email settings); switch that on before the first commit.
+Commits in a public repository show their author's name and email address. The commits here carry GitHub's no-reply address for the account, set for this repository alone with `git config user.email`. On another computer, set it again before the first commit: Git's own default there may be a personal address.
 
 ## Release a new version
 
 1. Give `APP_VERSION` in `version.js` and `VERSION` in `sw.js` the same new number. The phone only notices a release when this number changes.
 2. If a file was added to or removed from the app, update the `ASSETS` list in `sw.js`.
 3. Run `npm test` and `npm run test:ui`. The unit tests fail if the two versions differ or the list is wrong.
-4. Push to `main`.
+4. Commit, then run `npm run deploy`. It pushes `main`, and the same commit to `gh-pages`, which is the branch the site is served from: a release that reaches only `main` never reaches the phone. The site follows within a few minutes.
 
 The phone finds the new version the next time the app is opened with a connection, downloads it in the background, and shows "Update ready". It never restarts by itself, and the Update button is switched off while a workout is in progress.
 
