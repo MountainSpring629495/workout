@@ -988,7 +988,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await tab('settings');
     await audit('settings-dark');
     await page.media({ reduce: false, scheme: 'light' });
-    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 243, 245)');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 247)');
   });
 
   step('a notch and a home indicator: the content keeps clear of both', async (t) => {
@@ -1081,8 +1081,22 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     const version = `export const APP_VERSION = '${NEXT_VERSION}';\n`;
     const cachesNow = () => page.evaluate(() => caches.keys());
     const waiting = () => page.evaluate(() => navigator.serviceWorker.getRegistration().then((reg) => Boolean(reg && reg.waiting)));
-    // Follow each new worker the browser finds, from "installing" to wherever it ends.
-    const found = (n, state) => page.waitFor((i, s) => window.__found.length > i && window.__found[i].state === s, n, state, { timeout: 20000, what: `new worker ${n + 1} to be ${state}` });
+    // Follow each new worker the browser finds, from "installing" to wherever it ends. A browser also
+    // looks for a new worker by itself now and then, so how many it has found by a given moment is
+    // not fixed: what is checked is where they ended up.
+    const allRefused = () => page.waitFor(() => window.__found.length > 0 && window.__found.every((entry) => entry.state === 'redundant'), { timeout: 20000, what: 'the half-published worker to be refused' });
+    const foundSoFar = () => page.evaluate(() => window.__found.map((entry) => entry.state).join(', ') || 'none');
+    // Ask for the update, as the owner would, until the complete version has been fetched and is waiting.
+    // The browser may also have found it by itself; the row to ask with is there only until it has.
+    const fetched = () => page.evaluate(() => window.__found.some((entry) => entry.state === 'installed'));
+    const checkUntilInstalled = async () => {
+      for (let asked = 0; ; asked++) {
+        if (await fetched()) return asked;
+        if (asked >= 4) throw new Error(`The complete version was not fetched after ${asked} checks (workers found: ${await foundSoFar()})`);
+        if (await page.count('[data-action=check-update]')) await page.tap('[data-action=check-update]', { timeout: 3000 }).catch(() => {});
+        await page.waitFor(() => window.__found.some((entry) => entry.state === 'installed'), { timeout: 5000, what: 'the complete new worker to be installed' }).catch(() => {});
+      }
+    };
 
     // A workout is in progress throughout.
     server = await startServer({ port, base: BASE, offline: true, files: { 'sw.js': worker } });
@@ -1107,7 +1121,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     // The new worker is published but the files are still the old ones: it must not install.
     await tab('settings');
     await page.tap('[data-action=check-update]');
-    await found(0, 'redundant');
+    await allRefused();
     assert.equal(await waiting(), false);
     assert.deepEqual(await cachesNow(), [`workout-tracker-${APP_VERSION}`]);
     assert.equal(await page.count('[data-action=update]'), 0);
@@ -1115,8 +1129,8 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     // Now the whole version is there.
     await server.stop();
     server = await startServer({ port, base: BASE, offline: true, files: { 'sw.js': worker, 'version.js': version } });
-    await page.tap('[data-action=check-update]');
-    await found(1, 'installed');
+    const asked = await checkUntilInstalled();
+    if (asked !== 1) console.log(`The complete version was fetched ${asked ? `on check ${asked}` : 'by the browser itself, before it was asked for'} (workers found: ${await foundSoFar()})`);
     assert.equal(await waiting(), true);
     await page.waitFor(() => Boolean(document.querySelector('[data-action=update]')), { timeout: 5000, what: 'the Update button' });
     assert.equal(await page.evaluate(() => document.querySelector('[data-action=update]').disabled), true);

@@ -24,6 +24,16 @@ Plain HTML, CSS and JavaScript modules. No build step and no run-time dependenci
 | `tests/`, `tools/` | Tests and development tools. Not used by the app |
 | `CUES.md` | Every exercise's setup line and cues, laid out for review |
 
+## How it looks
+
+The app follows the phone's appearance, with nothing to set in the app. It is light or dark as the phone is, and with the phone's Appearance on Automatic it changes at sunset and sunrise with everything else, also while it is open.
+
+The design follows the current iOS design language. Content runs from edge to edge and scrolls under controls that float over it as translucent glass: the tab bar, the buttons of a pushed screen, sheets and the rest timer. Shapes are capsules and large corners, and figures are set in the rounded system face. Reduce Transparency, Increase Contrast and Reduce Motion are respected. Nothing uses `position: fixed` (a test forbids it): the bars float inside one frame the height of the screen.
+
+The icon is one of eight original drawings kept in `tools/make-icons.mjs`: emerald (the one in use), midnight, frost, plate, stack, ascent, sunrise and tick. `node tools/make-icons.mjs sunrise` writes another one into `icons/`, and `node tools/make-icons.mjs --all <folder>` writes all eight as SVG files to compare. The tool draws them with the browser the tests use.
+
+The phone takes the Home Screen icon at the moment the app is added to the Home Screen. A new icon therefore shows only after the app is removed from the Home Screen and added again, and removing it removes its data: export a backup first and restore it afterwards.
+
 ## Run it on a computer
 
 Node.js is the only tool needed, and only for development. The app was built and tested with version 26.

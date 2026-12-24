@@ -52,31 +52,57 @@ export class PhonePage {
     let previous = null;
     let state = null;
     for (;;) {
-      state = await this.evaluate((sel) => {
+      state = await this.evaluate(async (sel) => {
+        // Note when anything last scrolled. While the app is scrolling of its own accord (it brings the
+        // open exercise to the top, smoothly), the element is neither measured nor moved: doing either
+        // then would put the finger where the element was, not where it ends up.
+        if (!window.__scrollWatch) {
+          window.__scrollWatch = true;
+          window.__scrolledAt = performance.now();
+          document.addEventListener('scroll', () => { window.__scrolledAt = performance.now(); }, true);
+        }
+        // Let the browser draw two frames first. A browser with no window to draw in may leave an
+        // animation where it was until something makes it draw, and a touch does: measured without
+        // this, a sheet sliding up can look still halfway, and the finger lands where it no longer is.
+        await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
         const el = document.querySelector(sel);
         if (!el) return { missing: true };
         if (el.disabled) return { disabled: true };
-        const scroller = el.closest('.sheet') ? null : el.closest('main');
+        // Anything still animating that carries the element with it: a sheet sliding up, a screen sliding in.
+        const moving = document.getAnimations().some((a) => a.playState === 'running'
+          && a.effect && a.effect.getComputedTiming().iterations !== Infinity
+          && a.effect.target && a.effect.target !== el && a.effect.target.contains(el));
+        if (moving) return { animating: true };
+        // What is in a sheet, or in the bar that stays at the top of a screen, does not scroll with the screen.
+        const scroller = el.closest('.sheet, .navbar') ? null : el.closest('main');
+        if (scroller && performance.now() - window.__scrolledAt < 200) return { scrolling: true };
         let box = el.getBoundingClientRect();
+        let scrolled = false;
         if (scroller) {
+          // The part of the scrolling area a finger can reach: below the bar at its top, and above whatever floats at its bottom.
           const frame = scroller.getBoundingClientRect();
           const bar = scroller.querySelector('.navbar');
+          const floating = document.getElementById('dock')?.firstElementChild;
           const top = frame.top + (bar ? bar.offsetHeight : 0);
-          if (box.top < top + 4 || box.bottom > frame.bottom - 4) {
+          const bottom = floating ? Math.min(frame.bottom, floating.getBoundingClientRect().top) : frame.bottom;
+          if (box.top < top + 4 || box.bottom > bottom - 4) {
             el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
             box = el.getBoundingClientRect();
+            scrolled = true;
           }
         }
         const x = box.left + box.width / 2;
         const y = box.top + box.height / 2;
         const hit = document.elementFromPoint(x, y);
         const ok = Boolean(hit) && (hit === el || el.contains(hit));
-        return { x, y, width: box.width, height: box.height, ok, covered: ok ? null : (hit ? `${hit.tagName.toLowerCase()}.${hit.getAttribute('class') || ''}` : 'nothing') };
+        return { x, y, width: box.width, height: box.height, ok, scrolled, covered: ok ? null : (hit ? `${hit.tagName.toLowerCase()}.${hit.getAttribute('class') || ''}` : 'nothing') };
       }, selector);
-      const still = previous && state.ok && Math.abs(previous.x - state.x) < 0.5 && Math.abs(previous.y - state.y) < 0.5;
+      // A look that had to scroll the element into reach proves nothing about it being still: the
+      // app may be scrolling of its own accord, and it would be put back in the same place every time.
+      const still = previous && state.ok && !state.scrolled && Math.abs(previous.x - state.x) < 0.5 && Math.abs(previous.y - state.y) < 0.5;
       if (still) break;
       if (Date.now() > until) {
-        const why = state.missing ? 'it is not on the page' : state.disabled ? 'it is disabled' : state.ok ? 'it keeps moving' : `it is covered by ${state.covered}`;
+        const why = state.missing ? 'it is not on the page' : state.disabled ? 'it is disabled' : state.scrolling ? 'the screen keeps scrolling' : state.animating ? 'what holds it keeps animating' : state.ok ? 'it keeps moving' : `it is covered by ${state.covered}`;
         throw new Error(`Cannot tap ${selector}: ${why}`);
       }
       previous = state.ok ? state : null;

@@ -1,17 +1,58 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <title>Workout Tracker</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Workout Tracker: Emerald</title>
   <defs>
-    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#12966a"/>
-      <stop offset="1" stop-color="#086544"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5DF0B1"/>
+      <stop offset="0.5" stop-color="#12A569"/>
+      <stop offset="1" stop-color="#05543A"/>
     </linearGradient>
+    <radialGradient id="light" cx="0.22" cy="0.12" r="0.95">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.44"/>
+      <stop offset="0.62" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.48" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.26"/>
+    </linearGradient>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="0" y1="220" x2="0" y2="810">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D5F5E6"/>
+    </linearGradient>
+    <filter id="far" x="-30%" y="-30%" width="160%" height="175%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+    <filter id="near" x="-30%" y="-30%" width="160%" height="170%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <filter id="glass" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feOffset in="SourceAlpha" dy="8" result="lower"/>
+      <feComposite in="SourceAlpha" in2="lower" operator="out" result="top"/>
+      <feGaussianBlur in="top" stdDeviation="1.8" result="topSoft"/>
+      <feFlood flood-color="#FFFFFF" flood-opacity="0.95" result="litColour"/>
+      <feComposite in="litColour" in2="topSoft" operator="in" result="litEdge"/>
+      <feOffset in="SourceAlpha" dy="-12" result="higher"/>
+      <feComposite in="SourceAlpha" in2="higher" operator="out" result="bottom"/>
+      <feGaussianBlur in="bottom" stdDeviation="5" result="bottomSoft"/>
+      <feFlood flood-color="#03301F" flood-opacity="0.3" result="darkColour"/>
+      <feComposite in="darkColour" in2="bottomSoft" operator="in" result="darkEdge"/>
+      <feMerge result="lit">
+        <feMergeNode in="SourceGraphic"/>
+        <feMergeNode in="darkEdge"/>
+        <feMergeNode in="litEdge"/>
+      </feMerge>
+      <feComposite in="lit" in2="SourceAlpha" operator="in"/>
+    </filter>
+    <clipPath id="tile"><rect width="1024" height="1024" rx="230"/></clipPath>
+    
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#green)"/>
-  <g fill="#ffffff">
-    <rect x="64" y="244" width="384" height="24" rx="12"/>
-    <rect x="92" y="196" width="32" height="120" rx="12"/>
-    <rect x="132" y="156" width="44" height="200" rx="14"/>
-    <rect x="336" y="156" width="44" height="200" rx="14"/>
-    <rect x="388" y="196" width="32" height="120" rx="12"/>
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <rect width="1024" height="1024" fill="url(#light)"/>
+    <rect width="1024" height="1024" fill="url(#shade)"/>
+    <g transform="translate(512 512) scale(0.900) translate(-512 -512)">
+      <g transform="translate(0 34)" fill="#03301F" opacity="0.5" filter="url(#far)"><rect x="142" y="484" width="740" height="56" rx="28"/><rect x="200" y="392" width="66" height="240" rx="28"/><rect x="282" y="316" width="92" height="392" rx="34"/><rect x="650" y="316" width="92" height="392" rx="34"/><rect x="758" y="392" width="66" height="240" rx="28"/></g>
+      <g transform="translate(0 9)" fill="#03301F" opacity="0.30" filter="url(#near)"><rect x="142" y="484" width="740" height="56" rx="28"/><rect x="200" y="392" width="66" height="240" rx="28"/><rect x="282" y="316" width="92" height="392" rx="34"/><rect x="650" y="316" width="92" height="392" rx="34"/><rect x="758" y="392" width="66" height="240" rx="28"/></g>
+      <g fill="url(#ink)" opacity="0.97" filter="url(#glass)"><rect x="142" y="484" width="740" height="56" rx="28"/><rect x="200" y="392" width="66" height="240" rx="28"/><rect x="282" y="316" width="92" height="392" rx="34"/><rect x="650" y="316" width="92" height="392" rx="34"/><rect x="758" y="392" width="66" height="240" rx="28"/></g>
+    </g>
   </g>
 </svg>

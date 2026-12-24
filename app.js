@@ -427,6 +427,19 @@ function revealFinish() {
   if (main) main.scrollTo({ top: main.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
 }
 
+/**
+ * The content scrolls under whatever floats at the bottom, so the scrolling
+ * area has to end that much higher for its last line to come clear. The
+ * height is passed to the styles as --dock. It is set on the frame, which is
+ * never redrawn.
+ */
+function noteDock() {
+  const dock = document.getElementById('dock');
+  const height = `${dock ? dock.offsetHeight : 0}px`;
+  const frame = document.getElementById('frame');
+  if (frame && frame.style.getPropertyValue('--dock') !== height) frame.style.setProperty('--dock', height);
+}
+
 function render() {
   if (!root) return;
   let view;
@@ -443,10 +456,16 @@ function render() {
   const live = document.getElementById('screen');
   if (live && shownKey != null) scrollMemo.set(shownKey, live.scrollTop);
 
+  // What floats at the bottom, over the content: a screen's own actions, the tab bar, or both.
+  const dock = screen.bottom || view.tabs
+    ? h('div', { class: 'dock', id: 'dock', key: 'dock' },
+      screen.bottom ? h('div', { class: `bottom bottom-${view.id}`, key: `bottom-${view.id}` }, screen.bottom) : null,
+      view.tabs ? tabBar() : null)
+    : null;
   root = morph(root, h('div', { class: 'app', id: 'app' },
     h('main', { class: `screen screen-${view.id}${entering ? ` enter-${entering}` : ''}`, id: 'screen', key }, screen.body),
-    screen.bottom ? h('div', { class: `bottom bottom-${view.id}`, key: `bottom-${view.id}` }, screen.bottom) : null,
-    view.tabs ? tabBar() : null));
+    dock));
+  noteDock();
 
   const active = app.doc.activeSession;
   const inWorkout = view.id === 'workout' && Boolean(active);

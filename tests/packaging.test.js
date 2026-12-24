@@ -129,6 +129,20 @@ describe('styles.css', () => {
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
   });
 
+  test('what floats turns solid when the phone asks for less transparency, and lines firmer when it asks for more contrast', () => {
+    const calm = css.match(/@media \(prefers-reduced-transparency: reduce\)\s*\{\s*:root\s*\{([^}]*)\}/);
+    assert.ok(calm, 'there is no Reduce Transparency block');
+    assert.match(calm[1], /--blur:\s*none/);
+    assert.match(calm[1], /--glass:\s*var\(--surface\)/);
+    assert.match(css, /@media \(prefers-contrast: more\)/);
+  });
+
+  test('light and dark come from the phone alone: the app has no theme switch of its own', () => {
+    assert.match(css, /@media \(prefers-color-scheme: dark\)/);
+    assert.doesNotMatch(css, /\[data-theme|\.theme-|\.is-dark|\.dark\b/);
+    for (const file of MODULES) assert.doesNotMatch(read(file), /prefers-color-scheme|data-theme|colorScheme/, `${file} sets the appearance itself`);
+  });
+
   test('loads nothing: no imports, no web fonts, no images by address', () => {
     assert.doesNotMatch(css, /@import|@font-face|url\s*\(/);
   });
