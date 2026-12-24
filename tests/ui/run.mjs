@@ -1,7 +1,8 @@
 /**
  * Browser tests: the app as the phone runs it.
  *
- *   npm run test:ui
+ *   npm run test:ui        on Chromium, with a browser already on the computer
+ *   npm run test:webkit    on WebKit, the engine Safari uses (see webkit.mjs)
  *
  * The app is served the way GitHub Pages serves a project site (under a
  * sub-path, with its real service worker) and driven at 402 by 874, device
@@ -23,13 +24,17 @@ import { mkdtemp, mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, PHONE } from './browser.mjs';
+import { PHONE } from './phone-page.mjs';
 import { startServer } from '../../tools/serve.mjs';
 import { defaultDoc, SCHEMA_VERSION } from '../../model.js';
 import * as S from '../../session.js';
 import { DAYS, EXERCISES, GROUPS } from '../../program.js';
 import { fmtMinutes, fmtWeight, outcomeText, WEEKDAYS_LONG } from '../../format.js';
 import { APP_VERSION } from '../../version.js';
+
+// The same steps run on either engine; only the driver differs.
+const WEBKIT = process.env.UI_ENGINE === 'webkit' || process.argv.includes('--webkit');
+const { launch } = await import(WEBKIT ? './webkit.mjs' : './browser.mjs');
 
 const BASE = '/workout-tracker/';
 const NEXT_VERSION = '9.9.9';
@@ -274,10 +279,10 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     browser = await launch();
     page = browser.page;
     console.log(`Browser: ${browser.engine}, as a ${PHONE.width} by ${PHONE.height} phone at scale ${PHONE.scale} with touch`);
-    // A browser that was already running may have been here before: start as a phone that never opened the app.
-    await page.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' }).catch(() => {});
+    // Start as a phone that never opened the app.
+    await browser.forget(origin);
     await page.media({ reduce: false, scheme: 'light' });
-    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: work });
+    await browser.saveDownloadsTo(work);
   });
 
   after(async () => {
@@ -292,7 +297,8 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await page.goto(appUrl);
     await waitKey('setup-welcome');
     assert.deepEqual(
-      await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight, scale: window.devicePixelRatio, touch: navigator.maxTouchPoints > 0 })),
+      // Playwright's WebKit takes touches but reports no touch points, so either sign of a touch screen will do.
+      await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight, scale: window.devicePixelRatio, touch: navigator.maxTouchPoints > 0 || 'ontouchstart' in window })),
       { width: PHONE.width, height: PHONE.height, scale: PHONE.scale, touch: true },
     );
     assert.equal(await page.text('.welcome-title'), 'Your training log');
@@ -405,8 +411,47 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
 
     // Typing replaces the number that was there.
     assert.equal(await field('reps', 1), '12');
-    await typeInto('.ex.is-open input[aria-label="reps for set 1"]', '10');
+    const reps1 = '.ex.is-open input[aria-label="reps for set 1"]';
+    await typeInto(reps1, '10');
     assert.equal(await field('reps', 1), '10');
+    S.setReps(expected, 0, 0, 10);
+
+    // It still does when the browser has let go of the selection before the first digit arrives, as a phone may.
+    const caret = (at) => page.evaluate((sel, where) => { const el = document.querySelector(sel); const i = where === 'end' ? el.value.length : where; el.setSelectionRange(i, i); }, reps1, at);
+    const selected = () => page.evaluate((sel) => { const el = document.querySelector(sel); return el.selectionEnd - el.selectionStart; }, reps1);
+    const focused = () => page.waitFor((sel) => document.activeElement === document.querySelector(sel), reps1, { timeout: 4000, what: 'the reps field to take focus' });
+    const done = async () => {
+      await page.press('Enter');
+      await page.waitFor(() => !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''), { timeout: 4000, what: 'the keypad to close' });
+    };
+    const logged = () => page.evaluate(() => window.__app.doc.activeSession.entries[0].sets[0].reps);
+    await page.tap(reps1);
+    await focused();
+    await sleep(500);
+    assert.equal(await selected(), 2, 'the whole number is still selected half a second after the tap');
+    await caret(1);
+    await page.type('9');
+    await fieldIs('reps', 1, '9');
+    // A single digit put there that way is still taken when the keypad closes.
+    await done();
+    assert.equal(await field('reps', 1), '9');
+    assert.equal(await logged(), 9);
+    S.setReps(expected, 0, 0, 9);
+
+    // A second tap on the field places the caret, and from there it edits as usual.
+    await page.tap(reps1);
+    await focused();
+    await page.type('1');
+    await fieldIs('reps', 1, '1');
+    await page.tap(reps1);
+    await sleep(200);
+    assert.equal(await selected(), 0, 'a second tap does not select the number again');
+    await caret('end');
+    await page.type('0');
+    await fieldIs('reps', 1, '10');
+    await done();
+    assert.equal(await field('reps', 1), '10');
+    assert.equal(await logged(), 10);
     S.setReps(expected, 0, 0, 10);
 
     // Tick set 1: the rest timer starts from the exercise's rest, 2:30.
@@ -1125,9 +1170,10 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
       return new URL(request.url).origin !== origin;
     });
     assert.deepEqual(outside.map((request) => `${request.from}: ${request.url}`), []);
-    // The recorder really was listening, to the page and to the service worker.
+    // The recorder really was listening: to the page and, where the engine reports them, to the service worker.
+    // (What the worker may ask for is also fixed by a unit test on sw.js itself.)
     assert.ok(ours.filter((request) => request.page).length > 20, 'the page\u2019s requests were recorded');
-    assert.ok(ours.some((request) => request.from === 'service_worker' && /\/styles\.css\?v=/.test(request.url)), 'the service worker\u2019s requests were recorded');
+    if (browser.seesWorkers) assert.ok(ours.some((request) => request.from === 'service_worker' && /\/styles\.css\?v=/.test(request.url)), 'the service worker\u2019s requests were recorded');
     // While the server was gone, looking for a newer worker fails. Nothing else may.
     assert.deepEqual(browser.problems.filter((text) => !/sw\.js/.test(text)), []);
   });

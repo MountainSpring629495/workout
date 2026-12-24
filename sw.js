@@ -11,7 +11,7 @@
  * deploy: the change to this file is what tells the phone there is an update.
  */
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const CACHE = `workout-tracker-${VERSION}`;
 const CACHE_PREFIX = 'workout-tracker-';
 

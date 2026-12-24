@@ -41,6 +41,23 @@ describe('versions', () => {
   test('the version is a plain three-part number', () => {
     assert.match(APP_VERSION, /^\d+\.\d+\.\d+$/);
   });
+
+  test('package.json and its lock file carry it too', () => {
+    assert.equal(JSON.parse(read('package.json')).version, APP_VERSION);
+    const lock = JSON.parse(read('package-lock.json'));
+    assert.equal(lock.version, APP_VERSION);
+    assert.equal(lock.packages[''].version, APP_VERSION);
+  });
+});
+
+describe('dependencies', () => {
+  test('the app needs nothing installed: the one package listed is for the WebKit tests', () => {
+    const pkg = JSON.parse(read('package.json'));
+    assert.equal(pkg.dependencies, undefined);
+    assert.deepEqual(Object.keys(pkg.devDependencies), ['playwright-core']);
+    // Pinned, so the tests run on the same WebKit build until it is changed on purpose.
+    assert.match(pkg.devDependencies['playwright-core'], /^\d+\.\d+\.\d+$/);
+  });
 });
 
 describe('offline file list', () => {

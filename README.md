@@ -54,15 +54,29 @@ Drives the whole app in a browser set up like the phone: 402 by 874, device scal
 
 It uses a Chromium-family browser already on the computer and downloads nothing: Edge or Chrome, or on Windows the WebView2 runtime when neither can be started.
 
+```
+npm run test:webkit
+```
+
+The same steps on WebKit, the engine that Safari and every browser on an iPhone use. WebKit is not on a computer by itself, so this run needs two downloads, once:
+
+```
+npm install
+npx playwright-core install webkit
+```
+
+The first fetches Playwright's library, the one development-only package in `package.json` (about 13 MB). The second fetches Playwright's build of WebKit (about 65 MB, kept in Playwright's own folder, not in this repository). The app itself still needs nothing installed.
+
 | Variable | Use |
 |---|---|
 | `BROWSER_PATH` | The browser to start, when it is not found by itself |
 | `BROWSER_DEBUG_URL` | A browser that is already running with remote debugging, for example `http://127.0.0.1:9222` |
 | `UI_ENGINE=webview2` | On Windows, go straight to the WebView2 runtime |
+| `UI_ENGINE=webkit` | Run on WebKit. The same as `npm run test:webkit` |
 | `WEBVIEW2_SDK` | The folder holding the WebView2 SDK files, when they are not found by themselves |
 | `UI_SHOTS` | A folder to save a screenshot of every screen into |
 
-**What these tests do not cover.** They run on the Chromium engine, not on WebKit, which is what Safari and every iPhone browser use. Nothing here has been run on WebKit. The test that counts is on the phone:
+**What these tests do not cover.** Playwright's WebKit is the engine, not Safari on an iPhone. It has no Home Screen, no notch (that step is skipped there), no share sheet, no keypad and no sound, and it cannot show what the service worker asks the network for (the Chromium run can). The test that counts is still the one on the phone:
 
 1. Install from Safari, and leave "Open as Web App" on.
 2. Switch on airplane mode and open the app from the Home Screen.
@@ -89,9 +103,9 @@ Commits in a public repository show their author's name and email address. The c
 
 ## Release a new version
 
-1. Give `APP_VERSION` in `version.js` and `VERSION` in `sw.js` the same new number. The phone only notices a release when this number changes.
+1. Give `APP_VERSION` in `version.js`, `VERSION` in `sw.js` and `version` in `package.json` and `package-lock.json` the same new number. The phone only notices a release when the number in `sw.js` changes.
 2. If a file was added to or removed from the app, update the `ASSETS` list in `sw.js`.
-3. Run `npm test` and `npm run test:ui`. The unit tests fail if the two versions differ or the list is wrong.
+3. Run `npm test`, `npm run test:ui` and `npm run test:webkit`. The unit tests fail if the versions differ or the list is wrong.
 4. Commit, then run `npm run deploy`. It pushes `main`, and the same commit to `gh-pages`, which is the branch the site is served from: a release that reaches only `main` never reaches the phone. The site follows within a few minutes.
 
 The phone finds the new version the next time the app is opened with a connection, downloads it in the background, and shows "Update ready". It never restarts by itself, and the Update button is switched off while a workout is in progress.

@@ -12,8 +12,8 @@
  *      Edge engine that ships with Windows, hosted in a window that is never
  *      shown (see webview-host.ps1). UI_ENGINE=webview2 goes straight to it.
  *
- * This is the Chromium engine, not Safari's. It checks the app's behaviour and
- * layout; what only WebKit does is checked on the phone.
+ * This is the Chromium engine, not Safari's. webkit.mjs runs the same tests on
+ * WebKit; what only an iPhone does is checked on the phone.
  *
  * The page is set up like the phone: 402 by 874 CSS pixels, device scale 3,
  * touch input. Taps are real touch events at the centre of the element, and a
@@ -30,10 +30,9 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PHONE, PhonePage, sleep } from './phone-page.mjs';
 
-export const PHONE = { width: 402, height: 874, scale: 3 };
-
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+export { PHONE };
 
 /** Remove a throwaway profile. A browser lets go of its files a moment after it has gone, so keep trying for a while. */
 async function removeFolder(path) {
@@ -343,14 +342,22 @@ export async function launch() {
   // If the test run dies, do not leave the browser behind.
   process.once('exit', () => { if (!closed && child && child.exitCode == null) child.kill(); });
 
-  /** A command for the browser as a whole, such as where downloads are saved. */
+  /** A command for the browser as a whole. */
   const send = (method, params = {}) => conn.send(method, params);
 
-  return { page, requests, problems, close, send, engine };
+  /** Start as a phone that never opened the app: a browser that was already running may have been here before. */
+  const forget = (origin) => page.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' }).catch(() => {});
+
+  /** The folder a file the app offers to save is written to. */
+  const saveDownloadsTo = (folder) => conn.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: folder });
+
+  // seesWorkers: this engine reports the service worker's own requests as well as the page's.
+  return { page, requests, problems, close, send, engine, forget, saveDownloadsTo, seesWorkers: true };
 }
 
-class Page {
+class Page extends PhonePage {
   constructor(conn, sessionId) {
+    super();
     this.conn = conn;
     this.sessionId = sessionId;
   }
@@ -367,19 +374,10 @@ class Page {
     return result.value;
   }
 
-  /** Wait until `fn` returns something truthy in the page, and return it. */
-  async waitFor(fn, ...rest) {
-    const tail = rest[rest.length - 1];
-    const options = tail && typeof tail === 'object' && !Array.isArray(tail) && ('timeout' in tail || 'what' in tail) ? rest.pop() : {};
-    const { timeout = 8000, what = fn.toString().replace(/\s+/g, ' ').slice(0, 140) } = options;
-    const until = Date.now() + timeout;
-    let last;
-    for (;;) {
-      try { last = await this.evaluate(fn, ...rest); } catch (error) { last = null; if (Date.now() > until) throw error; }
-      if (last) return last;
-      if (Date.now() > until) throw new Error(`Timed out waiting for: ${what}`);
-      await sleep(40);
-    }
+  /** One finger down and up. */
+  async touch(point) {
+    await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
 
   async goto(url) {
@@ -393,69 +391,6 @@ class Page {
     await this.evaluate(() => { window.__stale = true; });
     await this.send('Page.reload');
     await this.ready();
-  }
-
-  async ready() {
-    await this.waitFor(() => !window.__stale && document.readyState === 'complete' && Boolean(document.getElementById('screen')) && Boolean(window.__app), { timeout: 15000, what: 'the app to start' });
-  }
-
-  /**
-   * Tap the element: wait until it is there, has stopped moving, and is the
-   * thing a finger would actually hit; then send a real touch.
-   */
-  async tap(selector, { timeout = 8000 } = {}) {
-    const until = Date.now() + timeout;
-    let previous = null;
-    let state = null;
-    for (;;) {
-      state = await this.evaluate((sel) => {
-        const el = document.querySelector(sel);
-        if (!el) return { missing: true };
-        if (el.disabled) return { disabled: true };
-        const scroller = el.closest('.sheet') ? null : el.closest('main');
-        let box = el.getBoundingClientRect();
-        if (scroller) {
-          const frame = scroller.getBoundingClientRect();
-          const bar = scroller.querySelector('.navbar');
-          const top = frame.top + (bar ? bar.offsetHeight : 0);
-          if (box.top < top + 4 || box.bottom > frame.bottom - 4) {
-            el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-            box = el.getBoundingClientRect();
-          }
-        }
-        const x = box.left + box.width / 2;
-        const y = box.top + box.height / 2;
-        const hit = document.elementFromPoint(x, y);
-        const ok = Boolean(hit) && (hit === el || el.contains(hit));
-        return { x, y, width: box.width, height: box.height, ok, covered: ok ? null : (hit ? `${hit.tagName.toLowerCase()}.${hit.getAttribute('class') || ''}` : 'nothing') };
-      }, selector);
-      const still = previous && state.ok && Math.abs(previous.x - state.x) < 0.5 && Math.abs(previous.y - state.y) < 0.5;
-      if (still) break;
-      if (Date.now() > until) {
-        const why = state.missing ? 'it is not on the page' : state.disabled ? 'it is disabled' : state.ok ? 'it keeps moving' : `it is covered by ${state.covered}`;
-        throw new Error(`Cannot tap ${selector}: ${why}`);
-      }
-      previous = state.ok ? state : null;
-      await sleep(50);
-    }
-    const point = { x: Math.round(state.x), y: Math.round(state.y) };
-    await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-    await this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    return state;
-  }
-
-  /** Tap at a point inside the element, given as fractions of its width and height. */
-  async tapAt(selector, fx = 0.5, fy = 0.5) {
-    const point = await this.waitFor((sel, px, py) => {
-      const el = document.querySelector(sel);
-      if (!el) return null;
-      el.scrollIntoView({ block: 'center', behavior: 'instant' });
-      const box = el.getBoundingClientRect();
-      return { x: Math.round(box.left + box.width * px), y: Math.round(box.top + box.height * py) };
-    }, selector, fx, fy);
-    await sleep(80);
-    await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-    await this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
 
   /** Type into the focused field, the way the keypad does. */
@@ -493,15 +428,6 @@ class Page {
       stop();
       await this.send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
     }
-  }
-
-  /** The text of the first match as it reads on screen (SVG text has no innerText). */
-  async text(selector) {
-    return this.evaluate((sel) => { const el = document.querySelector(sel); return el ? (el.innerText ?? el.textContent) : null; }, selector);
-  }
-
-  async count(selector) {
-    return this.evaluate((sel) => document.querySelectorAll(sel).length, selector);
   }
 
   /** `reduce`: true for Reduce Motion on. `scheme`: 'light' or 'dark'. */

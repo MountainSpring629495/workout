@@ -1,15 +1,19 @@
 {
   "name": "workout-tracker",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Offline workout tracker web app. No run-time dependencies and no build step: the deployed files are the source.",
   "type": "module",
   "scripts": {
     "test": "node --test",
     "test:ui": "node tests/ui/run.mjs",
+    "test:webkit": "node tests/ui/run.mjs --webkit",
     "serve": "node tools/serve.mjs",
     "icons": "node tools/make-icons.mjs",
     "cues": "node tools/list-cues.mjs",
     "deploy": "git push origin main main:gh-pages"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
   }
 }

@@ -257,25 +257,74 @@ export function parseNumber(text) {
   return Number.isFinite(value) ? value : null;
 }
 
-const justFocused = new WeakSet();
+/** Fields whose focusing tap the browser is still dealing with. */
+const settling = new WeakSet();
+/** Fields that have focus and have not been edited since they took it: what is typed next replaces the value. */
+const untouched = new WeakSet();
 
 function selectAll(el) {
   try { el.setSelectionRange(0, el.value.length); } catch { el.select(); }
 }
 
+const wholeSelected = (el) => el.selectionStart === 0 && el.selectionEnd === el.value.length;
+
+const leaveAlone = (el) => { settling.delete(el); untouched.delete(el); };
+
+// The tap that gives a field focus also places the caret. Chromium does that before the tap's
+// click; WebKit, the engine on the phone, does it a moment after, which undoes the selection.
+// So while that tap is being dealt with, a selection that shrinks is put back.
+if (typeof document !== 'undefined') {
+  document.addEventListener('selectionchange', () => {
+    const el = document.activeElement;
+    if (el && settling.has(el) && !wholeSelected(el)) selectAll(el);
+  });
+}
+
+/** The text of each field when its value was last passed on, so that a value is passed on once. */
+const lastRead = new WeakMap();
+
 /**
  * The handlers every typed number shares. Tapping the field selects its whole
- * value, so the next digits replace it instead of joining it. The tap that
- * gives focus also places the caret, after the focus event, so the value is
- * selected again once that tap has finished. A second tap edits as usual.
+ * value, so the next digits replace it instead of joining it. The selection is
+ * only what the owner sees: whatever the browser has done with it by the time
+ * the first digit arrives, that digit replaces the value. A second tap on the
+ * field places the caret, and from then on it edits as usual.
  */
 function typedNumber(onValue, onBlur) {
+  // The browser's own "change" is not sent when the script was the last to set the text, as it
+  // is below when the first digit replaces the value. So the field is also read when it loses focus.
+  const read = (el) => {
+    if (lastRead.get(el) === el.value) return;
+    lastRead.set(el, el.value);
+    const value = parseNumber(el.value);
+    if (value != null) onValue(value);
+  };
   return {
-    onfocus: (event) => { const el = event.currentTarget; justFocused.add(el); selectAll(el); },
-    onclick: (event) => { const el = event.currentTarget; if (justFocused.delete(el)) selectAll(el); },
-    onchange: (event) => { const value = parseNumber(event.currentTarget.value); if (value != null) onValue(value); },
+    onfocus: (event) => {
+      const el = event.currentTarget;
+      lastRead.set(el, el.value);
+      untouched.add(el);
+      settling.add(el);
+      selectAll(el);
+      setTimeout(() => settling.delete(el), 400);
+    },
+    onclick: (event) => { const el = event.currentTarget; if (settling.has(el)) selectAll(el); },
+    onpointerdown: (event) => { const el = event.currentTarget; if (document.activeElement === el) leaveAlone(el); },
+    oninput: (event) => {
+      const el = event.currentTarget;
+      const first = untouched.has(el);
+      leaveAlone(el);
+      // Changing the value or the selection just before the digit goes in does not work on
+      // WebKit, so the digit is let in and the field is then left holding only what was typed.
+      const typed = event.data;
+      if (first && typeof typed === 'string' && typed !== '' && String(event.inputType).startsWith('insert') && el.value !== typed) {
+        el.value = typed;
+        try { el.setSelectionRange(typed.length, typed.length); } catch { /* the caret stays where the browser put it */ }
+      }
+    },
+    onchange: (event) => read(event.currentTarget),
     onkeydown: (event) => { if (event.key === 'Enter') event.currentTarget.blur(); },
-    onblur: (event) => { justFocused.delete(event.currentTarget); if (onBlur) onBlur(event); },
+    onblur: (event) => { const el = event.currentTarget; leaveAlone(el); read(el); if (onBlur) onBlur(event); },
   };
 }
 
