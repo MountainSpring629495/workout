@@ -383,7 +383,12 @@ input:focus-visible { outline: 0; }
  */
 .navbar {
   position: sticky;
-  top: 0;
+  /*
+   * A bar that sticks keeps inside the padding of the area that scrolls, and
+   * that padding is the height of the status area. So "0" would leave the bar
+   * that far down the screen, over the content, with an empty band above it.
+   */
+  top: calc(-1 * var(--safe-top));
   z-index: 5;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);

@@ -1001,9 +1001,32 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
       height: window.innerHeight,
     }));
     await shot('today-safe-area');
+
+    // A screen with a bar of its own: the bar starts at the very top, its buttons below the notch, the content below the bar.
+    await tab('settings');
+    await page.tap('[data-action=equip-bars]');
+    await waitKey('equipment-bars');
+    const pushed = () => page.evaluate(() => {
+      const main = document.getElementById('screen');
+      const bar = main.querySelector('.navbar').getBoundingClientRect();
+      const back = main.querySelector('[data-action=back]').getBoundingClientRect();
+      const first = main.querySelector('.section').getBoundingClientRect();
+      return { barTop: Math.round(bar.top), barBottom: Math.round(bar.bottom), backTop: Math.round(back.top), contentTop: Math.round(first.top) };
+    });
+    const atRest = await pushed();
+    await shot('equipment-safe-area');
+    await page.evaluate(() => { document.getElementById('screen').scrollTop = 240; });
+    const scrolled = await pushed();
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+
     await page.safeArea({ top: 0, bottom: 0, left: 0, right: 0 });
     assert.ok(boxes.titleTop >= 62, `the title starts at ${boxes.titleTop}`);
     assert.ok(boxes.tabLabelBottom <= boxes.height - 34, `the tab labels end at ${boxes.tabLabelBottom} of ${boxes.height}`);
+    assert.equal(atRest.barTop, 0, 'the bar of a pushed screen starts at the top of the screen');
+    assert.ok(atRest.backTop >= 62, `the Back button starts at ${atRest.backTop}`);
+    assert.ok(atRest.contentTop >= atRest.barBottom, `the content starts at ${atRest.contentTop}, under a bar that ends at ${atRest.barBottom}`);
+    assert.deepEqual({ barTop: scrolled.barTop, backTop: scrolled.backTop }, { barTop: 0, backTop: atRest.backTop }, 'the bar stays where it is when the screen scrolls');
   });
 
   step('a workout left for hours waits on Today instead of opening itself', async () => {
