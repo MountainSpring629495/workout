@@ -212,11 +212,11 @@ export function chartCard({ key, title, subtitle, controls, tableOn, onToggleTab
         h('h2', { class: 'card-title' }, title),
         subtitle ? h('p', { class: 'card-sub' }, subtitle) : null),
       empty ? null : h('button', {
-        class: `icon-btn${tableOn ? ' is-on' : ''}`, type: 'button', 'aria-pressed': String(Boolean(tableOn)),
+        class: `icon-btn is-plain${tableOn ? ' is-on' : ''}`, type: 'button', 'aria-pressed': String(Boolean(tableOn)),
         'aria-label': tableOn ? `Show ${title} as a chart` : `Show ${title} as a table`,
         dataset: { action: 'table' },
         onclick: onToggleTable,
-      }, icon(tableOn ? 'chart' : 'table', 20))),
+      }, icon(tableOn ? 'chart' : 'table', 22))),
     controls || null,
     empty ? h('p', { class: 'empty-note' }, empty) : tableOn ? table() : [chart(), legend || null],
     footnote ? h('p', { class: 'fineprint' }, footnote) : null);

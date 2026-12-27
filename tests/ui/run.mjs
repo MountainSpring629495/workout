@@ -301,7 +301,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
       await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight, scale: window.devicePixelRatio, touch: navigator.maxTouchPoints > 0 || 'ontouchstart' in window })),
       { width: PHONE.width, height: PHONE.height, scale: PHONE.scale, touch: true },
     );
-    assert.equal(await page.text('.welcome-title'), 'Your training log');
+    assert.equal(await page.text('.welcome-title'), 'Your Training Log');
     assert.equal(await page.evaluate(() => document.title), 'Workout');
     await audit('welcome');
   });
@@ -312,7 +312,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     const notes = () => page.evaluate(() => [...document.querySelectorAll('.note')].map((el) => el.textContent));
     const note = (text) => page.waitFor((t) => [...document.querySelectorAll('.note')].some((el) => el.textContent === t), text, { timeout: 5000, what: `the note "${text}"` });
 
-    await title('Bars and plates');
+    await title('Bars and Plates');
     assert.equal(await page.evaluate(() => document.querySelector('input[aria-label="Barbell weight in pounds"]').value), '45');
     assert.equal(await page.evaluate(() => document.querySelector('input[aria-label="Smith bar weight in pounds"]').value), '48');
     assert.ok((await notes()).includes('Barbell: 45 to 245 lb, smallest step 10 lb.'));
@@ -325,21 +325,21 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await audit('setup-bars');
     await page.tap('[data-action=setup-next]');
 
-    await title('Cable stack');
+    await title('Cable Stack');
     assert.ok((await notes()).includes('Cable: 10 to 225 lb, smallest step 5 lb.'));
     await audit('setup-cable');
     // Back and forward again keeps what was entered.
     await page.tap('[data-action=setup-back]');
-    await title('Bars and plates');
+    await title('Bars and Plates');
     await page.tap('[data-action=setup-next]');
-    await title('Cable stack');
+    await title('Cable Stack');
     await page.tap('[data-action=setup-next]');
 
     await title('Dumbbells');
     await audit('setup-dumbbells');
     await page.tap('[data-action=setup-next]');
 
-    await title('Your week');
+    await title('Your Week');
     assert.deepEqual(
       await page.evaluate(() => [...document.querySelectorAll('.daychip.is-on')].map((el) => el.getAttribute('aria-label'))),
       ['Monday', 'Tuesday', 'Thursday', 'Friday'],
@@ -364,21 +364,21 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     const today = WEEKDAYS_LONG[new Date().getDay()];
     const training = fresh.settings.trainingDays.includes(new Date().getDay());
     const label = () => page.text('.next .card-label');
-    assert.equal(await label(), training ? 'Today\u2019s workout' : 'Rest day');
+    assert.equal(await label(), training ? 'Today\u2019s Workout' : 'Rest Day');
     await audit('today');
 
     // Flip today in Settings: a training day becomes a rest day, and the other way round.
     await tab('settings');
     await page.tap(`.daychip[aria-label="${today}"]`);
     await tab('today');
-    assert.equal(await label(), training ? 'Rest day' : 'Today\u2019s workout');
-    assert.equal(await page.text('[data-action=start]'), training ? 'Start it anyway' : 'Start workout');
+    assert.equal(await label(), training ? 'Rest Day' : 'Today\u2019s Workout');
+    assert.equal(await page.text('[data-action=start]'), training ? 'Start Anyway' : 'Start Workout');
     if (training) assert.match(await page.text('.next-aside'), /^Your next training day is .+\. This is next in the rotation\.$/);
     await shot('today-other-state');
     await tab('settings');
     await page.tap(`.daychip[aria-label="${today}"]`);
     await tab('today');
-    assert.equal(await label(), training ? 'Today\u2019s workout' : 'Rest day');
+    assert.equal(await label(), training ? 'Today\u2019s Workout' : 'Rest Day');
     assert.deepEqual((await stored()).settings.trainingDays, fresh.settings.trainingDays);
   });
 
@@ -393,6 +393,13 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     assert.equal(await page.text('.ex.is-open .ex-name'), 'Barbell Bench Press');
     assert.match(await page.text('.navbar-sub'), /^0:\d\d \u00b7 0 of 12 sets$/);
     assert.equal(await page.count('.ex'), 6);
+    // The open exercise is a card; the five after it are one quiet list.
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.ex-list > *')].map((el) => (el.matches('.ex.is-open') ? 'open' : `${el.querySelectorAll('.ex.is-closed').length} closed`))), ['open', '5 closed']);
+    // Every set has both steppers and its button; the one to do next is marked.
+    const current = () => page.evaluate(() => [...document.querySelectorAll('.ex.is-open .set')].map((el) => (el.classList.contains('is-current') ? 'next' : el.classList.contains('is-done') ? 'done' : 'later')).join(' '));
+    assert.equal(await current(), 'next later');
+    assert.equal(await page.count('.ex.is-open .set .stepper'), 4);
+    assert.equal(await page.count('.ex.is-open .set .check'), 2);
     await audit('workout-start');
 
     const field = (what, set) => page.evaluate((w, n) => document.querySelector(`.ex.is-open input[aria-label="${w} for set ${n}"]`).value, what, set);
@@ -463,6 +470,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     assert.ok(first <= 150 && first >= 146, `rest shows ${first} s`);
     assert.equal(await page.text('.rest-label'), 'Rest \u00b7 Barbell Bench Press');
     assert.match(await page.text('.navbar-sub'), /1 of 12 sets$/);
+    assert.equal(await current(), 'done next');
     await audit('workout-resting');
 
     // Add 30 seconds, then skip.
@@ -487,7 +495,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     assert.equal(await page.text('.ex.is-open .ex-name'), 'Seated Cable Row');
     await page.waitFor(() => {
       const main = document.getElementById('screen');
-      const gap = main.querySelector('.ex.is-open').getBoundingClientRect().top - main.querySelector('.navbar').getBoundingClientRect().bottom;
+      const gap = main.querySelector('.ex.is-open').getBoundingClientRect().top - document.querySelector('.navbar').getBoundingClientRect().bottom;
       return Math.abs(gap - 12) <= 2;
     }, { timeout: 4000, what: 'the next exercise to sit just under the title bar' });
     assert.equal(await page.text('.ex.is-closed[data-index="0"] .ex-row-sub'), '65 lb \u00d7 10, 12');
@@ -518,7 +526,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await page.tap('.ex.is-open [data-action=add-set]');
     await page.waitFor(() => document.querySelectorAll('.ex.is-open .set').length === 3);
     await audit('workout-extra-set');
-    await page.tap('.ex.is-open .ex-actions .btn-text.is-muted');
+    await page.tap('.ex.is-open [data-action=remove-set]');
     await page.waitFor(() => document.querySelectorAll('.ex.is-open .set').length === 2);
 
     // Exercises 2 and 3, one tap per set.
@@ -539,7 +547,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
 
     await page.tap('[data-action=back]');
     await waitKey('today');
-    assert.equal(await page.text('.next .card-label'), 'In progress');
+    assert.equal(await page.text('.next .card-label'), 'In Progress');
     assert.equal(await page.text('.next-meta'), '6 of 12 sets done');
     assert.equal(await page.count('.tab-dot'), 1);
     await audit('today-in-progress');
@@ -551,7 +559,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     // Cable Curl's alternate needs dumbbells, and none are listed.
     await openExercise(5);
     await page.tap('.ex.is-open [data-action=swap]');
-    assert.equal(await sheetOpen(), 'Swap exercise');
+    assert.equal(await sheetOpen(), 'Swap Exercise');
     assert.equal(await page.text('.sheet .swap-name'), EXERCISES['db-curl'].name);
     assert.equal(await page.text('.sheet .sheet-text'), 'List your dumbbell weights in Settings to use this exercise.');
     assert.equal(await page.evaluate(() => document.querySelector('.sheet [data-action=confirm]').disabled), true);
@@ -595,7 +603,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await waitKey('summary-');
     const logged = S.finishSession(expected, iso(Date.now()));
 
-    assert.equal(await page.text('.hero-title'), 'Upper A complete');
+    assert.equal(await page.text('.hero-title'), 'Upper A Complete');
     const tiles = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.tile')].map((el) => [el.querySelector('.tile-label').textContent, el.querySelector('.tile-value').textContent])));
     assert.equal(tiles.Sets, '12 of 12');
     assert.match(tiles.Duration, /^\d+ min$/);
@@ -622,7 +630,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
 
     await page.tap('[data-action=summary-done]');
     await waitKey('today');
-    assert.equal(await page.text('.next .card-label'), 'Done for today');
+    assert.equal(await page.text('.next .card-label'), 'Done for Today');
     assert.equal(await page.text('.next-name'), 'Lower A');
     assert.equal(await page.text('.week-num'), '1');
     await shot('today-done');
@@ -722,9 +730,9 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await tab('settings');
     assert.equal(await rowValue('Version'), APP_VERSION);
     assert.equal(await rowValue('Log'), '1 workout');
-    assert.equal(await rowValue('Last backup'), 'Never');
+    assert.equal(await rowValue('Last Backup'), 'Never');
     await page.waitFor(() => [...document.querySelectorAll('.row')].some((el) => el.querySelector('.row-title')?.textContent === 'Storage' && ['Protected', 'Not guaranteed'].includes(el.querySelector('.row-value')?.textContent)), { timeout: 8000, what: 'the storage status' });
-    await page.waitFor(() => [...document.querySelectorAll('.row')].some((el) => el.querySelector('.row-title')?.textContent === 'Offline use' && el.querySelector('.row-value')?.textContent === 'Ready'), { timeout: 15000, what: 'the app files to be saved for offline use' });
+    await page.waitFor(() => [...document.querySelectorAll('.row')].some((el) => el.querySelector('.row-title')?.textContent === 'Offline Use' && el.querySelector('.row-value')?.textContent === 'Ready'), { timeout: 15000, what: 'the app files to be saved for offline use' });
     assert.ok((await page.text('#screen')).includes('Removing the Home Screen icon removes the data'));
     assert.equal(await rowValue('Screen'), `${PHONE.width} \u00d7 ${PHONE.height}`);
     await audit('settings');
@@ -736,7 +744,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await audit('equipment-bars');
     await page.tap('[data-action=back]');
     await waitKey('settings');
-    assert.equal(await rowValue('Bars and plates'), '45 lb bar, 6 plate sizes');
+    assert.equal(await rowValue('Bars and Plates'), '45 lb bar, 6 plate sizes');
     let doc = await stored();
     assert.equal(doc.settings.platePairs['2.5'], 1);
     assert.deepEqual(doc.settings.cable.hornPlates, [2.5, 5]);
@@ -767,11 +775,11 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     assert.equal((await stored()).settings.increments.standard, 2.5);
 
     // Ease-in off and on again.
-    await page.tap('.switch:has(input[aria-label="Ease in"])');
-    await page.waitFor(() => document.querySelector('input[aria-label="Ease in"]').checked === false);
+    await page.tap('.switch:has(input[aria-label="Ease In"])');
+    await page.waitFor(() => document.querySelector('input[aria-label="Ease In"]').checked === false);
     assert.equal((await stored()).settings.easeIn, false);
-    await page.tap('.switch:has(input[aria-label="Ease in"])');
-    await page.waitFor(() => document.querySelector('input[aria-label="Ease in"]').checked === true);
+    await page.tap('.switch:has(input[aria-label="Ease In"])');
+    await page.waitFor(() => document.querySelector('input[aria-label="Ease In"]').checked === true);
 
     // Everything is still there after a reload. Then put the equipment back as the brief has it.
     doc = await stored();
@@ -786,7 +794,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await waitKey('settings');
     await page.tap('[data-action=equip-dumbbells]');
     await waitKey('equipment-dumbbells');
-    await page.tap('.card .btn-text.is-muted');
+    await page.tap('[data-action=clear-dumbbells]');
     await page.waitFor(() => document.querySelectorAll('.chip.is-removable').length === 0);
     await page.tap('[data-action=back]');
     await waitKey('settings');
@@ -811,12 +819,12 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     const fromShare = JSON.parse(shared.text);
     assert.equal(fromShare.schemaVersion, SCHEMA_VERSION);
     assert.deepEqual(fromShare, await stored(), 'the file holds exactly what is stored');
-    assert.equal(await rowValue('Last backup'), 'today');
+    assert.equal(await rowValue('Last Backup'), 'today');
 
     // Without one: a real download.
     await page.evaluate(() => { navigator.canShare = undefined; });
     await page.tap('[data-action=export]');
-    assert.equal(await sheetOpen(), 'Save your backup');
+    assert.equal(await sheetOpen(), 'Save Your Backup');
     const link = await page.evaluate(() => { const a = document.querySelector('.sheet a[data-action=download]'); return { name: a.getAttribute('download'), href: a.getAttribute('href') }; });
     assert.ok(link.href.startsWith(`blob:${origin}/`), link.href);
     await audit('export-sheet');
@@ -854,12 +862,12 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
 
     // A file that is not a backup, and one from a newer version, are refused with a reason.
     await page.chooseFiles('[data-action=restore]', [await backupFile('notes.json', 'this is not a backup')]);
-    assert.equal(await sheetOpen(), 'Import failed');
+    assert.equal(await sheetOpen(), 'Import Failed');
     assert.equal(await page.text('.sheet .sheet-text'), 'This file is not a workout backup.');
     await page.tap('.sheet [data-action=confirm]');
     await sheetsGone();
     await page.chooseFiles('[data-action=restore]', [await backupFile('newer.json', { ...before, schemaVersion: SCHEMA_VERSION + 1 })]);
-    assert.equal(await sheetOpen(), 'Import failed');
+    assert.equal(await sheetOpen(), 'Import Failed');
     assert.match(await page.text('.sheet .sheet-text'), /newer version of the app/);
     await audit('import-failed-sheet');
     await page.tap('.sheet [data-action=confirm]');
@@ -948,6 +956,22 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     assert.equal(await page.count('[data-action=open-session]'), 12);
     await audit('progress-history');
 
+    // The title is large, in the page. Once it has scrolled away the bar shows it small; back at the top it goes again.
+    const smallTitle = () => page.evaluate(() => {
+      const name = document.querySelector('.navbar.is-large .navbar-name');
+      return { text: name.textContent, shown: getComputedStyle(name.parentNode).opacity === '1' };
+    });
+    await page.evaluate(() => { document.getElementById('screen').scrollTop = 0; });
+    await page.waitFor(() => !document.getElementById('frame').classList.contains('is-scrolled'), { timeout: 4000, what: 'the page to be back at its top' });
+    await still();
+    assert.deepEqual(await smallTitle(), { text: 'Progress', shown: false });
+    await page.evaluate(() => { document.getElementById('screen').scrollTop = 400; });
+    await page.waitFor(() => document.getElementById('frame').classList.contains('is-scrolled'), { timeout: 4000, what: 'the bar to notice the page has scrolled' });
+    await still();
+    assert.deepEqual(await smallTitle(), { text: 'Progress', shown: true });
+    await shot('progress-scrolled');
+    await page.evaluate(() => { document.getElementById('screen').scrollTop = 0; });
+
     // The latest workout, compared with the one before it of the same day.
     await page.tap('[data-action=open-session]');
     await waitKey('summary-');
@@ -1008,8 +1032,8 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await waitKey('equipment-bars');
     const pushed = () => page.evaluate(() => {
       const main = document.getElementById('screen');
-      const bar = main.querySelector('.navbar').getBoundingClientRect();
-      const back = main.querySelector('[data-action=back]').getBoundingClientRect();
+      const bar = document.querySelector('.navbar').getBoundingClientRect();
+      const back = document.querySelector('.navbar [data-action=back]').getBoundingClientRect();
       const first = main.querySelector('.section').getBoundingClientRect();
       return { barTop: Math.round(bar.top), barBottom: Math.round(bar.bottom), backTop: Math.round(back.top), contentTop: Math.round(first.top) };
     });
@@ -1043,7 +1067,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     assert.deepEqual(await stored(), clone(old));
     await page.reload();
     await waitKey('today');
-    assert.equal(await page.text('.next .card-label'), 'In progress');
+    assert.equal(await page.text('.next .card-label'), 'In Progress');
     await page.tap('[data-action=resume]');
     await waitKey('workout');
     assert.match(await page.text('.navbar-sub'), /^7:0\d:\d\d \u00b7 1 of \d+ sets$/);
@@ -1080,7 +1104,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     const logged = S.finishSession(expectedDoc, iso(Date.now()));
 
     // The fourth workout since the last backup asks for one.
-    assert.equal(await page.text('.banner .banner-title'), 'Time for a backup');
+    assert.equal(await page.text('.banner .banner-title'), 'Time for a Backup');
     await audit('offline-summary');
     await page.tap('[data-action=summary-done]');
     await waitKey('today');
@@ -1183,7 +1207,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     const before = await stored();
     assert.equal(before.sessions.length, history.sessions.length + 1);
     await page.waitFor(() => Boolean(document.querySelector('.banner [data-action=update]')), { timeout: 5000, what: 'the update prompt on Today' });
-    assert.equal(await page.text('.banner .banner-title'), 'Update ready');
+    assert.equal(await page.text('.banner .banner-title'), 'Update Ready');
     await audit('today-update-ready');
 
     await page.tap('.banner [data-action=update]');

@@ -8,12 +8,12 @@ import { backupFileInput } from './settings.js';
 const STEPS = [
   { id: 'welcome' },
   {
-    id: 'bars', title: 'Bars and plates',
+    id: 'bars', title: 'Bars and Plates',
     lead: 'Check these against your rack. They decide which weights the app can ask you to load.',
-    body: (app) => [section('Bars', barsEditor(app)), section('Plates, in pairs', platesEditor(app))],
+    body: (app) => [section('Bars', barsEditor(app)), section('Plates, in Pairs', platesEditor(app))],
   },
   {
-    id: 'cable', title: 'Cable stack',
+    id: 'cable', title: 'Cable Stack',
     lead: 'Read the step from the labels on your weight stack. You can change it later in Settings.',
     body: (app) => section(null, cableEditor(app)),
   },
@@ -23,25 +23,25 @@ const STEPS = [
     body: (app) => section(null, dumbbellEditor(app)),
   },
   {
-    id: 'week', title: 'Your week',
+    id: 'week', title: 'Your Week',
     lead: 'Pick the days you plan to train.',
     body: (app) => [section(null, daysEditor(app)), section(null, easeInEditor(app))],
   },
 ];
 
 const POINTS = [
-  ['today', 'Built on your rack', 'Every load is made from the bars, plates and stack you own.'],
-  ['up', 'Adds weight for you', 'Reach the rep goal on every set and the next step is worked out.'],
-  ['check', 'Works with no signal', 'Everything runs and stays on this phone. Nothing is sent anywhere.'],
+  ['today', 'Built on Your Rack', 'Every load is made from the bars, plates and stack you own.'],
+  ['progress', 'Adds Weight for You', 'Reach the rep goal on every set and the next step is worked out.'],
+  ['lock', 'Works with No Signal', 'Everything runs and stays on this phone. Nothing is sent anywhere.'],
 ];
 
 function welcome() {
   return h('div', { class: 'welcome' },
-    appMark(84),
-    h('h1', { class: 'welcome-title' }, 'Your training log'),
+    appMark(96),
+    h('h1', { class: 'welcome-title' }, 'Your Training Log'),
     h('p', { class: 'welcome-lead' }, 'A four-day program on your own equipment, with every set recorded and every next weight decided.'),
     h('ul', { class: 'points' }, POINTS.map(([name, title, text]) => h('li', { class: 'point' },
-      h('span', { class: 'point-icon' }, icon(name, 22)),
+      h('span', { class: 'point-icon' }, icon(name, 30)),
       h('span', { class: 'point-text' }, h('strong', null, title), h('span', null, text))))));
 }
 
@@ -71,11 +71,11 @@ export function setupScreen(app) {
 
   const bottom = h('div', { class: 'footer-actions' },
     h('button', { class: 'btn btn-primary', type: 'button', dataset: { action: 'setup-next' }, onclick: next },
-      index === 0 ? 'Set up my equipment' : last ? 'Finish setup' : 'Continue'),
+      index === 0 ? 'Get Started' : last ? 'Finish Setup' : 'Continue'),
     index > 0
       ? h('button', { class: 'btn btn-quiet', type: 'button', dataset: { action: 'setup-back' }, onclick: () => move(index - 1, 'pop') }, 'Back')
       // A phone that lost the app (or a new phone) starts here, so the way back to a saved log is here too.
-      : h('label', { class: 'btn btn-quiet', dataset: { action: 'restore' } }, 'Restore from a backup file', backupFileInput(app)));
+      : h('label', { class: 'btn btn-quiet', dataset: { action: 'restore' } }, 'Restore from a Backup', backupFileInput(app)));
 
   return { key: `setup-${step.id}`, body, bottom };
 }

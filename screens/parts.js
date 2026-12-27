@@ -12,13 +12,22 @@ export function titleBar({ eyebrow, title, trailing }) {
     trailing || null);
 }
 
-/** Compact bar at the top of a pushed screen: back, title, one action. */
-export function navBar({ title, sub, onBack, backLabel = 'Back', action }) {
-  return h('header', { class: 'navbar' },
+/**
+ * The bar that floats over the top of a screen. The app shell places it; a
+ * screen hands it over as its `bar`.
+ *
+ * A pushed screen has a Back button, its title and at most one action. A tab
+ * (`large`) has its title in large type in the page itself, and the bar shows
+ * it small only once the page has scrolled. With neither, the bar is just the
+ * fade under the status area.
+ */
+export function navBar({ title, sub, onBack, backLabel = 'the last screen', action, large = false } = {}) {
+  const kind = large ? ' is-large' : title ? '' : ' is-bare';
+  return h('header', { class: `navbar${kind}`, id: 'topbar', key: 'topbar' },
     h('div', { class: 'navbar-side' },
-      onBack ? h('button', { class: 'nav-back', type: 'button', dataset: { action: 'back' }, onclick: onBack }, icon('left', 22), h('span', null, backLabel)) : null),
-    h('div', { class: 'navbar-title' },
-      h('span', { class: 'navbar-name' }, title),
+      onBack ? h('button', { class: 'nav-back', type: 'button', 'aria-label': `Back to ${backLabel}`, dataset: { action: 'back' }, onclick: onBack }, icon('left', 24)) : null),
+    h('div', { class: 'navbar-title', 'aria-hidden': large ? 'true' : null },
+      title ? h('span', { class: 'navbar-name' }, title) : null,
       sub ? h('span', { class: 'navbar-sub' }, sub) : null),
     h('div', { class: 'navbar-side is-end' }, action || null));
 }
@@ -33,6 +42,11 @@ export function group(...rows) {
   return h('div', { class: 'group' }, rows);
 }
 
+/** The small arrow at the end of a row that opens something. */
+export function chevron() {
+  return h('span', { class: 'row-chevron' }, icon('right', 16));
+}
+
 /**
  * One row of a grouped list. With `onClick` it is a button and shows a chevron.
  */
@@ -44,7 +58,7 @@ export function row({ key, title, sub, value, trailing, onClick, tone, lead, act
       sub ? h('span', { class: 'row-sub' }, sub) : null),
     value != null ? h('span', { class: 'row-value' }, value) : null,
     trailing || null,
-    onClick ? h('span', { class: 'row-chevron' }, icon('right', 18)) : null,
+    onClick && tone !== 'danger' ? chevron() : null,
   ];
   const cls = `row${tone ? ` is-${tone}` : ''}`;
   if (onClick) return h('button', { class: `${cls} is-button`, type: 'button', key, dataset: { action }, onclick: onClick }, content);
@@ -58,7 +72,7 @@ export function note(...content) {
 /** A notice card on Today or the summary. */
 export function banner({ key, tone = 'info', iconName = 'info', title, text, action }) {
   return h('div', { class: `banner is-${tone}`, key },
-    h('span', { class: 'banner-icon' }, icon(iconName, 22)),
+    h('span', { class: 'banner-icon' }, icon(iconName, 24)),
     h('div', { class: 'banner-text' },
       h('p', { class: 'banner-title' }, title),
       text ? h('p', { class: 'banner-body' }, text) : null,
@@ -72,14 +86,14 @@ export function outcomeBadge(outcome) {
   return h('span', { class: `badge is-${outcome}` }, icon(OUTCOME_ICON[outcome] || 'dash', 14), OUTCOME_LABEL[outcome] || outcome);
 }
 
-export function tile(label, value, sub) {
+/** A figure with its name over it. `unit` is set smaller, after the figure. */
+export function tile(label, value, unit) {
   return h('div', { class: 'tile' },
     h('span', { class: 'tile-label' }, label),
-    h('span', { class: 'tile-value' }, value),
-    sub ? h('span', { class: 'tile-sub' }, sub) : null);
+    h('span', { class: 'tile-value' }, value, unit ? h('span', { class: 'tile-unit' }, ` ${unit}`) : null));
 }
 
-/** The app mark: a barbell seen from the front. */
+/** The app's own icon, as on the Home Screen. */
 export function appMark(size = 72) {
-  return h('span', { class: 'mark', style: { width: `${size}px`, height: `${size}px` } }, icon('today', Math.round(size * 0.62)));
+  return h('img', { class: 'mark', src: 'icons/icon.svg', width: size, height: size, alt: '' });
 }

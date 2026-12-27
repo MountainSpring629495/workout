@@ -4,7 +4,7 @@ import { h, icon, toggle, numberField, openSheet, confirmSheet, noticeSheet, typ
 import * as S from '../session.js';
 import { migrate, backupFileName } from '../model.js';
 import { fmtAgo, fmtDate, fmtWeight, localDateKey } from '../format.js';
-import { titleBar, navBar, section, group, row, note } from './parts.js';
+import { titleBar, navBar, section, group, row, note, chevron } from './parts.js';
 import { barsEditor, platesEditor, cableEditor, dumbbellEditor, daysEditor, easeInEditor } from './equipment.js';
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -41,15 +41,15 @@ export async function exportBackup(app) {
 
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const sheet = openSheet((close) => [
-    h('h2', { class: 'sheet-title' }, 'Save your backup'),
+    h('h2', { class: 'sheet-title' }, 'Save Your Backup'),
     h('p', { class: 'sheet-text' }, `Save ${name} somewhere outside this app, such as Files or iCloud Drive.`),
     h('div', { class: 'sheet-actions' },
       h('a', {
         class: 'btn btn-primary', href: url, download: name, dataset: { action: 'download' },
         onclick: () => { done(); setTimeout(() => close(), 400); },
-      }, 'Save backup file'),
+      }, 'Save Backup File'),
       h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => close() }, 'Cancel')),
-  ], { label: 'Save your backup' });
+  ], { label: 'Save Your Backup' });
   sheet.closed.then(() => setTimeout(() => URL.revokeObjectURL(url), 60000));
 }
 
@@ -61,7 +61,7 @@ export async function importBackupFile(app, file) {
     try { parsed = JSON.parse(await file.text()); } catch { throw new Error('This file is not a workout backup.'); }
     doc = migrate(parsed);
   } catch (error) {
-    await noticeSheet({ title: 'Import failed', message: error.message });
+    await noticeSheet({ title: 'Import Failed', message: error.message });
     return false;
   }
   const when = doc.lastBackupAt ? ` from ${fmtDate(doc.lastBackupAt, { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
@@ -72,12 +72,12 @@ export async function importBackupFile(app, file) {
     ? {
       title: 'Restore this backup?',
       message: `${holds}, with your equipment, settings and targets.`,
-      confirm: 'Restore backup',
+      confirm: 'Restore Backup',
     }
     : {
       title: 'Replace everything on this phone?',
       message: `${holds}. It will replace the ${plural(app.doc.sessions.length, 'workout')} on this phone, along with your settings and targets. This cannot be undone.`,
-      confirm: 'Replace with backup', destructive: true,
+      confirm: 'Replace with Backup', destructive: true,
     });
   if (!ok) return false;
   app.replaceDoc(doc);
@@ -110,8 +110,8 @@ function equipmentRows(app) {
   const s = app.doc.settings;
   const sizes = Object.values(s.platePairs).filter((pairs) => pairs > 0).length;
   return group(
-    row({ title: 'Bars and plates', value: `${fmtWeight(s.barWeight)} lb bar, ${plural(sizes, 'plate size')}`, action: 'equip-bars', onClick: () => app.go({ name: 'equipment', section: 'bars' }) }),
-    row({ title: 'Cable stack', value: `${fmtWeight(s.cable.step)} lb steps to ${fmtWeight(s.cable.max)} lb`, action: 'equip-cable', onClick: () => app.go({ name: 'equipment', section: 'cable' }) }),
+    row({ title: 'Bars and Plates', value: `${fmtWeight(s.barWeight)} lb bar, ${plural(sizes, 'plate size')}`, action: 'equip-bars', onClick: () => app.go({ name: 'equipment', section: 'bars' }) }),
+    row({ title: 'Cable Stack', value: `${fmtWeight(s.cable.step)} lb steps to ${fmtWeight(s.cable.max)} lb`, action: 'equip-cable', onClick: () => app.go({ name: 'equipment', section: 'cable' }) }),
     row({ title: 'Dumbbells', value: s.dumbbells.length ? plural(s.dumbbells.length, 'weight') : 'None listed', action: 'equip-dumbbells', onClick: () => app.go({ name: 'equipment', section: 'dumbbells' }) }));
 }
 
@@ -121,11 +121,11 @@ function incrementRows(app) {
   return [
     group(
       row({
-        title: 'Standard increase', sub: 'Barbell, Smith and landmine lifts',
+        title: 'Standard Increase', sub: 'Barbell, Smith and landmine lifts',
         trailing: numberField({ value: inc.standard, unit: 'lb', label: 'Standard increase in pounds', onChange: set('standard'), onBlur: () => app.render() }),
       }),
       row({
-        title: 'Heavy lower-body increase', sub: `Barbell and Smith lifts at ${fmtWeight(inc.heavyLowerFrom)} lb or more`,
+        title: 'Heavy Lower-Body Increase', sub: `Barbell and Smith lifts at ${fmtWeight(inc.heavyLowerFrom)} lb or more`,
         trailing: numberField({ value: inc.heavyLower, unit: 'lb', label: 'Heavy lower-body increase in pounds', onChange: set('heavyLower'), onBlur: () => app.render() }),
       })),
     note('These are minimums. The next target is the lightest weight you can load at or above the increase. Cable and dumbbell lifts move to the next weight you can load.'),
@@ -137,14 +137,14 @@ function backupRows(app) {
   const since = S.sessionsSinceBackup(doc);
   return [
     group(
-      row({ title: 'Export backup', lead: icon('export', 22), action: 'export', onClick: () => app.exportBackup() }),
+      row({ title: 'Export Backup', lead: icon('export', 24), action: 'export', onClick: () => app.exportBackup() }),
       h('label', { class: 'row is-button', dataset: { action: 'import' } },
-        h('span', { class: 'row-lead' }, icon('import', 22)),
-        h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, 'Import backup')),
-        h('span', { class: 'row-chevron' }, icon('right', 18)),
+        h('span', { class: 'row-lead' }, icon('import', 24)),
+        h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, 'Import Backup')),
+        chevron(),
         backupFileInput(app)),
       row({
-        title: 'Last backup',
+        title: 'Last Backup',
         sub: since > 0 ? `${plural(since, 'workout')} since then` : null,
         value: doc.lastBackupAt ? fmtAgo(doc.lastBackupAt, app.now()) : 'Never',
       })),
@@ -159,11 +159,11 @@ function storageRows(app) {
   const size = fmtBytes(storage.usage);
   return [
     group(
-      storage.ok ? null : row({ title: 'Changes are not being saved', sub: storage.error || 'Storage is not available', tone: 'danger' }),
+      storage.ok ? null : row({ title: 'Changes Are Not Being Saved', sub: storage.error || 'Storage is not available', tone: 'danger' }),
       row({ title: 'Storage', sub: 'Whether iOS has agreed to keep this app\u2019s data', value: kept }),
-      row({ title: 'Offline use', sub: 'The app files are saved on this phone', value: offline }),
+      row({ title: 'Offline Use', sub: 'The app files are saved on this phone', value: offline }),
       row({ title: 'Log', value: plural(doc.sessions.length, 'workout') }),
-      size ? row({ title: 'Space used', sub: 'App files and log together', value: size }) : null,
+      size ? row({ title: 'Space Used', sub: 'App files and log together', value: size }) : null,
       // The app is drawn for 402 by 874. This is where to check what the phone really gives it.
       row({ title: 'Screen', sub: app.standalone ? 'Opened from the Home Screen' : 'Opened in a browser', value: `${window.innerWidth} \u00d7 ${window.innerHeight}` })),
     storage.persisted === false
@@ -178,10 +178,10 @@ function aboutRows(app) {
     row({ title: 'Version', value: app.version }),
     app.sw.waiting
       ? row({
-        title: 'Update ready', sub: busy ? 'Finish your workout first' : 'Restarts the app with the new version',
+        title: 'Update Ready', sub: busy ? 'Finish your workout first' : 'Restarts the app with the new version',
         trailing: h('button', { class: 'btn btn-fill btn-small', type: 'button', disabled: busy, dataset: { action: 'update' }, onclick: () => app.applyUpdate() }, 'Update'),
       })
-      : row({ title: 'Check for an update', action: 'check-update', onClick: () => app.checkForUpdate() }));
+      : row({ title: 'Check for Update', action: 'check-update', onClick: () => app.checkForUpdate() }));
 }
 
 async function erase(app) {
@@ -189,7 +189,7 @@ async function erase(app) {
     title: 'Erase all data?',
     message: 'This removes every workout, target and setting from this phone and starts setup again. Export a backup first if you might want them back.',
     word: 'ERASE',
-    confirm: 'Erase everything',
+    confirm: 'Erase Everything',
   });
   if (ok) app.eraseAll();
 }
@@ -197,16 +197,17 @@ async function erase(app) {
 export function settingsScreen(app) {
   const s = app.doc.settings;
   return {
+    bar: navBar({ title: 'Settings', large: true }),
     body: [
       titleBar({ title: 'Settings' }),
       section('Equipment', equipmentRows(app)),
-      section('Training days', daysEditor(app)),
+      section('Training Days', daysEditor(app)),
       section('Progression', easeInEditor(app), incrementRows(app)),
-      section('Rest timer',
+      section('Rest Timer',
         group(row({
-          title: 'Sound when rest ends',
+          title: 'Sound When Rest Ends',
           trailing: toggle({
-            checked: s.timerSound, label: 'Sound when rest ends',
+            checked: s.timerSound, label: 'Sound When Rest Ends',
             onChange: (on) => {
               app.update((doc) => { doc.settings.timerSound = on; });
               if (on) app.previewSound();
@@ -215,17 +216,16 @@ export function settingsScreen(app) {
         })),
         note('The timer runs while the app is open. The sound is muted when the phone is in silent mode.')),
       section('Backup', backupRows(app)),
-      section('On this phone', storageRows(app)),
+      section('On This Phone', storageRows(app)),
       section('About', aboutRows(app)),
-      h('div', { class: 'danger-zone' },
-        h('button', { class: 'btn btn-danger-quiet', type: 'button', dataset: { action: 'erase' }, onclick: () => erase(app) }, 'Erase all data')),
+      section(null, group(row({ title: 'Erase All Data', tone: 'danger', action: 'erase', onClick: () => erase(app) }))),
     ],
   };
 }
 
 const SECTIONS = {
-  bars: { title: 'Bars and plates', body: (app) => [section('Bars', barsEditor(app)), section('Plates, in pairs', platesEditor(app))] },
-  cable: { title: 'Cable stack', body: (app) => section(null, cableEditor(app)) },
+  bars: { title: 'Bars and Plates', body: (app) => [section('Bars', barsEditor(app)), section('Plates, in Pairs', platesEditor(app))] },
+  cable: { title: 'Cable Stack', body: (app) => section(null, cableEditor(app)) },
   dumbbells: { title: 'Dumbbells', body: (app) => section(null, dumbbellEditor(app)) },
 };
 
@@ -233,9 +233,7 @@ export function equipmentScreen(app, route) {
   const def = SECTIONS[route.section] || SECTIONS.bars;
   return {
     key: `equipment-${route.section}`,
-    body: [
-      navBar({ title: def.title, onBack: () => app.back(), backLabel: 'Settings' }),
-      def.body(app),
-    ],
+    bar: navBar({ title: def.title, onBack: () => app.back(), backLabel: 'Settings' }),
+    body: [def.body(app)],
   };
 }

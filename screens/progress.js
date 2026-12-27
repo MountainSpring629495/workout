@@ -5,7 +5,7 @@ import * as S from '../session.js';
 import { EXERCISES, GROUPS, dayById } from '../program.js';
 import { fmtDate, fmtMinutes, fmtWeight, lb, setsText, recordText, dateFromKey } from '../format.js';
 import { lineChart, barChart, weekStrip, dataTable, chartCard } from '../charts.js';
-import { titleBar, section } from './parts.js';
+import { titleBar, navBar, section, chevron } from './parts.js';
 
 const shortDate = (value) => fmtDate(value, { day: 'numeric', month: 'short' });
 
@@ -13,9 +13,9 @@ function weekTile(week) {
   const streak = week.streak === 0 ? 'No streak yet' : `${week.streak}-week streak`;
   const left = Math.max(0, week.target - week.thisWeek);
   return h('section', { class: 'card stat', key: 'stat-week' },
-    h('p', { class: 'card-label' }, 'This week'),
+    h('p', { class: 'card-label' }, 'This Week'),
     h('p', { class: 'stat-value' }, h('span', { class: 'stat-num' }, String(week.thisWeek)), ` of ${week.target} sessions`),
-    h('p', { class: 'stat-sub' }, icon('bolt', 14), streak, left === 0 ? ' \u00b7 week complete' : ` \u00b7 ${left} to go`));
+    h('p', { class: 'stat-sub' }, icon('bolt', 16), streak, left === 0 ? ' \u00b7 week complete' : ` \u00b7 ${left} to go`));
 }
 
 function trendCard(app, width) {
@@ -46,16 +46,16 @@ function trendCard(app, width) {
         value: exerciseId, 'aria-label': 'Exercise',
         onchange: (event) => { const id = event.currentTarget.value; app.view((ui) => { ui.progress.exerciseId = id; }); },
       }, logged.map((id) => h('option', { value: id }, EXERCISES[id].name))),
-      icon('down', 18)),
+      icon('down', 16)),
     bodyweight ? null : segmented({
       label: 'Measure', value: metric,
-      options: [{ value: 'e1rm', label: 'Est. 1RM' }, { value: 'top', label: 'Top set' }],
+      options: [{ value: 'e1rm', label: 'Est. 1RM' }, { value: 'top', label: 'Top Set' }],
       onChange: (value) => app.view((ui) => { ui.progress.metric = value; }),
     })) : null;
 
   return chartCard({
     key: 'chart-trend',
-    title: 'Lift trend',
+    title: 'Lift Trend',
     subtitle: exercise ? `${measure}, by session` : null,
     controls,
     tableOn: view.table.trend,
@@ -84,7 +84,7 @@ function groupsCard(app, week, width) {
   const total = rows.reduce((n, r) => n + r.value, 0);
   return chartCard({
     key: 'chart-groups',
-    title: 'Weekly sets by muscle group',
+    title: 'Weekly Sets by Muscle Group',
     subtitle: `Working sets since Monday \u00b7 ${total} done`,
     tableOn: app.ui.progress.table.groups,
     onToggleTable: () => app.view((ui) => { ui.progress.table.groups = !ui.progress.table.groups; }),
@@ -131,7 +131,7 @@ function recordsCard(app) {
   return section('Records',
     records.length
       ? h('div', { class: 'group' }, records.map((rec) => h('div', { class: 'row' },
-        h('span', { class: 'row-lead is-star' }, icon('star', 20)),
+        h('span', { class: 'row-lead is-star' }, icon('star', 22)),
         h('span', { class: 'row-text' },
           h('span', { class: 'row-title' }, EXERCISES[rec.exerciseId]?.name || rec.exerciseId),
           h('span', { class: 'row-sub' }, recordText(rec, rec.lo))),
@@ -142,7 +142,7 @@ function recordsCard(app) {
 function historyCard(app) {
   const sessions = [...app.doc.sessions].reverse().slice(0, 12);
   if (!sessions.length) return null;
-  return section('Recent workouts',
+  return section('Recent Workouts',
     h('div', { class: 'group' }, sessions.map((session) => {
       const sum = S.sessionSummary(app.doc, session);
       return h('button', {
@@ -152,7 +152,7 @@ function historyCard(app) {
       h('span', { class: 'row-text' },
         h('span', { class: 'row-title' }, dayById(session.dayId)?.name || session.dayId),
         h('span', { class: 'row-sub' }, `${fmtDate(session.startedAt)} \u00b7 ${fmtMinutes(sum.minutes)} \u00b7 ${sum.done} sets`)),
-      h('span', { class: 'row-chevron' }, icon('right', 18)));
+      chevron());
     })));
 }
 
@@ -160,6 +160,7 @@ export function progressScreen(app) {
   const week = S.weekOverview(app.doc, app.now());
   const width = app.chartWidth();
   return {
+    bar: navBar({ title: 'Progress', large: true }),
     body: [
       titleBar({ title: 'Progress', eyebrow: `${app.doc.sessions.length} ${app.doc.sessions.length === 1 ? 'workout' : 'workouts'} logged` }),
       weekTile(week),

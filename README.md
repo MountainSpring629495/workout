@@ -28,9 +28,19 @@ Plain HTML, CSS and JavaScript modules. No build step and no run-time dependenci
 
 The app follows the phone's appearance, with nothing to set in the app. It is light or dark as the phone is, and with the phone's Appearance on Automatic it changes at sunset and sunrise with everything else, also while it is open.
 
-The design follows the current iOS design language. Content runs from edge to edge and scrolls under controls that float over it as translucent glass: the tab bar, the buttons of a pushed screen, sheets and the rest timer. Shapes are capsules and large corners, and figures are set in the rounded system face. Reduce Transparency, Increase Contrast and Reduce Motion are respected. Nothing uses `position: fixed` (a test forbids it): the bars float inside one frame the height of the screen.
+The design follows the phone's own apps, and its rule is restraint:
 
-The icon is one of eight original drawings kept in `tools/make-icons.mjs`: emerald (the one in use), midnight, frost, plate, stack, ascent, sunrise and tick. `node tools/make-icons.mjs sunrise` writes another one into `icons/`, and `node tools/make-icons.mjs --all <folder>` writes all eight as SVG files to compare. The tool draws them with the browser the tests use.
+- **Type.** The system face in the phone's own text sizes (34, 28, 22, 20, 17, 15, 13 and 12), in three weights, with figures in the rounded system face. Buttons, titles and labels are in title case; sentences are sentences.
+- **Colour.** One accent, kept for the main action, what is selected, what is done, and the data in a chart. Everything else is neutral.
+- **Shape.** Flat cards on a grouped background, capsules for controls, circles for marks.
+- **Depth.** Only what floats over the content is glass: the bar at the top, the tab bar, sheets and the rest timer. Nothing else has a shadow.
+- **Icons.** One family of original drawings in `ui.js`: line drawings for what you tap to do something, solid shapes for the four tabs and for marks such as a record.
+
+A tab has its title in large type at the top of the page; once that has scrolled away, the bar shows it small. In a workout, every set has its two steppers and its button, and the set to do next is the one that stands out. Reduce Transparency, Increase Contrast and Reduce Motion are respected.
+
+Nothing uses `position: fixed` (a test forbids it), and nothing sticks to the top of the area that scrolls either: the bars are laid over one frame the height of the screen. A bar that sticks keeps inside the padding of the area it scrolls in, and that padding is the status area, so on a phone with a notch it would sit that much too low.
+
+The icon is one of six original drawings kept in `tools/make-icons.mjs`: green (the one in use), black, white, ember, ocean and graphite. Each is one bold glyph on a tile that runs from a lighter shade at the top to a deeper one at the bottom, as the phone's own icons are. `node tools/make-icons.mjs black` writes another one into `icons/`, and `node tools/make-icons.mjs --all <folder>` writes all six as SVG files to compare. The tool draws them with the browser the tests use.
 
 The phone takes the Home Screen icon at the moment the app is added to the Home Screen. A new icon therefore shows only after the app is removed from the Home Screen and added again, and removing it removes its data: export a backup first and restore it afterwards.
 
@@ -60,7 +70,7 @@ Unit tests: every worked example and rule of the calculation engine, the program
 npm run test:ui
 ```
 
-Drives the whole app in a browser set up like the phone: 402 by 874, device scale 3, touch. It goes through first-run setup, a full workout, the summary, the dashboard, resuming after a reload, backup and restore, dark mode, working with the server gone, and installing an update. It fails on any request that leaves the app's own address, and on any control smaller than 44 by 44.
+Drives the whole app in a browser set up like the phone: 402 by 874, device scale 3, touch. It goes through first-run setup, a full workout, the summary, the dashboard, resuming after a reload, backup and restore, dark mode, a notch and a Home indicator (on a tab and on a pushed screen), working with the server gone, and installing an update. It fails on any request that leaves the app's own address, and on any control smaller than 44 by 44.
 
 It uses a Chromium-family browser already on the computer and downloads nothing: Edge or Chrome, or on Windows the WebView2 runtime when neither can be started.
 
@@ -86,7 +96,7 @@ The first fetches Playwright's library, the one development-only package in `pac
 | `WEBVIEW2_SDK` | The folder holding the WebView2 SDK files, when they are not found by themselves |
 | `UI_SHOTS` | A folder to save a screenshot of every screen into |
 
-**What these tests do not cover.** Playwright's WebKit is the engine, not Safari on an iPhone. It has no Home Screen, no notch (that step is skipped there), no share sheet, no keypad and no sound, and it cannot show what the service worker asks the network for (the Chromium run can). The test that counts is still the one on the phone:
+**What these tests do not cover.** Playwright's WebKit is the engine, not Safari on an iPhone. It has no Home Screen, no notch (the step that checks the layout under one runs on Chromium only), no share sheet, no keypad and no sound, and it cannot show what the service worker asks the network for (the Chromium run can). The test that counts is still the one on the phone:
 
 1. Install from Safari, and leave "Open as Web App" on.
 2. Switch on airplane mode and open the app from the Home Screen.
@@ -94,7 +104,7 @@ The first fetches Playwright's library, the one development-only package in `pac
 4. Close the app in the middle of a workout and open it again.
 5. Export a backup.
 6. Look at the tab bar and the status area in light and in dark.
-7. In Settings, under "On this phone", check that Storage reads "Protected" and note what Screen reads. The app is drawn for 402 by 874.
+7. In Settings, under "On This Phone", check that Storage reads "Protected" and note what Screen reads. The app is drawn for 402 by 874.
 
 ## Publish it
 
@@ -118,7 +128,7 @@ Commits in a public repository show their author's name and email address. The c
 3. Run `npm test`, `npm run test:ui` and `npm run test:webkit`. The unit tests fail if the versions differ or the list is wrong.
 4. Commit, then run `npm run deploy`. It pushes `main`, and the same commit to `gh-pages`, which is the branch the site is served from: a release that reaches only `main` never reaches the phone. The site follows within a few minutes.
 
-The phone finds the new version the next time the app is opened with a connection, downloads it in the background, and shows "Update ready". It never restarts by itself, and the Update button is switched off while a workout is in progress.
+The phone finds the new version the next time the app is opened with a connection, downloads it in the background, and shows "Update Ready". It never restarts by itself, and the Update button is switched off while a workout is in progress.
 
 ## Change the program or the cues
 

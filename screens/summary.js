@@ -18,6 +18,13 @@ function comparison(day, sum) {
   return `Volume is ${sum.change > 0 ? 'up' : 'down'} ${pct}% on your last ${day.name} (${before}).`;
 }
 
+/** "41 min" as a figure and its unit; a longer time ("1 h 5 min") stays whole. */
+function durationTile(minutes) {
+  const text = fmtMinutes(minutes);
+  const short = text.match(/^(\d+) (min)$/);
+  return short ? tile('Duration', short[1], short[2]) : tile('Duration', text);
+}
+
 export function summaryScreen(app, route) {
   const doc = app.doc;
   const session = doc.sessions.find((s) => s.id === route.id);
@@ -27,22 +34,21 @@ export function summaryScreen(app, route) {
   const fresh = Boolean(route.fresh);
 
   const body = [
-    fresh ? null : navBar({ title: 'Workout', onBack: () => app.back(), backLabel: 'Progress' }),
     h('div', { class: `hero${fresh ? ' is-fresh' : ''}` },
-      h('span', { class: 'hero-badge' }, icon('check', 38)),
-      h('h1', { class: 'hero-title' }, fresh ? `${day.name} complete` : day.name),
+      h('span', { class: 'hero-badge' }, icon('check', 34)),
+      h('h1', { class: 'hero-title' }, fresh ? `${day.name} Complete` : day.name),
       h('p', { class: 'hero-sub' }, fmtDate(session.startedAt, { weekday: 'long', day: 'numeric', month: 'long' }))),
 
     h('div', { class: 'tiles' },
-      tile('Duration', fmtMinutes(sum.minutes)),
-      tile('Sets', `${sum.done} of ${sum.planned}`),
-      tile('Volume', `${fmtNumber(sum.volume)} lb`)),
+      durationTile(sum.minutes),
+      tile('Sets', String(sum.done), `of ${sum.planned}`),
+      tile('Volume', fmtNumber(sum.volume), 'lb')),
 
     h('p', { class: 'compare' }, comparison(day, sum)),
 
     sum.records.length ? section('Records',
       h('div', { class: 'group' }, sum.records.map((rec) => h('div', { class: 'row' },
-        h('span', { class: 'row-lead is-star' }, icon('star', 20)),
+        h('span', { class: 'row-lead is-star' }, icon('star', 22)),
         h('span', { class: 'row-text' },
           h('span', { class: 'row-title' }, EXERCISES[rec.exerciseId]?.name || rec.exerciseId),
           h('span', { class: 'row-sub' }, recordText(rec, rec.lo))))))) : null,
@@ -60,9 +66,9 @@ export function summaryScreen(app, route) {
       }))),
 
     fresh && S.backupDue(doc) ? banner({
-      key: 'backup-due', tone: 'info', iconName: 'export', title: 'Time for a backup',
+      key: 'backup-due', tone: 'info', iconName: 'export', title: 'Time for a Backup',
       text: `${S.sessionsSinceBackup(doc)} workouts are stored only on this phone.`,
-      action: h('button', { class: 'btn btn-fill btn-small', type: 'button', onclick: () => app.exportBackup() }, 'Export backup'),
+      action: h('button', { class: 'btn btn-fill btn-small', type: 'button', onclick: () => app.exportBackup() }, 'Export Backup'),
     }) : null,
   ];
 
@@ -70,5 +76,7 @@ export function summaryScreen(app, route) {
     ? h('div', { class: 'footer-actions' }, h('button', { class: 'btn btn-primary', type: 'button', dataset: { action: 'summary-done' }, onclick: () => app.home('today') }, 'Done'))
     : null;
 
-  return { key: `summary-${session.id}`, body, bottom };
+  const bar = fresh ? null : navBar({ title: 'Workout', onBack: () => app.back(), backLabel: 'Progress' });
+
+  return { key: `summary-${session.id}`, bar, body, bottom };
 }

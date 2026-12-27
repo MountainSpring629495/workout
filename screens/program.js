@@ -5,7 +5,7 @@ import * as S from '../session.js';
 import { DAYS, EXERCISES, LOAD_LABEL } from '../program.js';
 import { fmtClock, fmtMinutes, lb, setsText, breakdownText, fmtDate } from '../format.js';
 import * as E from '../engine.js';
-import { titleBar } from './parts.js';
+import { titleBar, navBar, chevron, note } from './parts.js';
 
 function targetText(plan) {
   if (plan.exercise.load === 'bodyweight') return 'Bodyweight';
@@ -20,7 +20,7 @@ function exerciseSheet(app, dayId, slotIndex) {
     const ex = plan.exercise;
     const { sets, lo, hi, rest } = plan.prescribed;
     const facts = [
-      ['Sets and reps', `${sets} \u00d7 ${lo}\u2013${hi}${ex.perSide ? ' per side' : ''}`],
+      ['Sets and Reps', `${sets} \u00d7 ${lo}\u2013${hi}${ex.perSide ? ' per side' : ''}`],
       ['Rest', fmtClock(rest)],
       ['Load', LOAD_LABEL[ex.load]],
     ];
@@ -37,7 +37,7 @@ function exerciseSheet(app, dayId, slotIndex) {
     } else {
       facts.push(['Goal', `${hi} reps on every set`]);
     }
-    if (plan.last) facts.push(['Last time', `${setsText(plan.last.entry.sets, ex.load === 'bodyweight')} \u00b7 ${fmtDate(plan.last.session.startedAt, { day: 'numeric', month: 'short' })}`]);
+    if (plan.last) facts.push(['Last Time', `${setsText(plan.last.entry.sets, ex.load === 'bodyweight')} \u00b7 ${fmtDate(plan.last.session.startedAt, { day: 'numeric', month: 'short' })}`]);
 
     const other = plan.swapped ? EXERCISES[plan.slot.exercise] : plan.alternate;
     const active = doc.activeSession?.dayId === dayId ? doc.activeSession : null;
@@ -53,7 +53,7 @@ function exerciseSheet(app, dayId, slotIndex) {
       h('ul', { class: 'cues-list' }, ex.cues.map((cue) => h('li', null, cue))),
       h('dl', { class: 'facts is-sheet' }, facts.map(([term, value]) => h('div', { class: 'fact' }, h('dt', null, term), h('dd', null, value)))),
       other ? h('div', { class: 'swap-card' },
-        h('p', { class: 'swap-label' }, plan.swapped ? 'Original exercise' : 'Alternate'),
+        h('p', { class: 'swap-label' }, plan.swapped ? 'Original Exercise' : 'Alternate'),
         h('p', { class: 'swap-name' }, other.name),
         h('p', { class: 'swap-setup' }, blocked || other.setup),
         h('button', {
@@ -64,7 +64,7 @@ function exerciseSheet(app, dayId, slotIndex) {
             close();
             if (ok) toast(`${day.name} now uses ${other.name}`);
           },
-        }, icon('swap', 18), plan.swapped ? 'Switch back' : 'Use this instead')) : null,
+        }, icon('swap', 18), plan.swapped ? 'Switch Back' : 'Use This Instead')) : null,
       h('div', { class: 'sheet-actions' },
         h('button', { class: 'btn btn-quiet', type: 'button', dataset: { action: 'cancel' }, onclick: () => close() }, 'Close')),
     ];
@@ -76,29 +76,30 @@ function dayCard(app, day, isNext) {
   const sets = plan.reduce((n, p) => n + p.prescribed.sets, 0);
   return h('section', { class: 'card day', key: `day-${day.id}`, dataset: { day: day.id } },
     h('div', { class: 'day-head' },
-      h('div', null,
+      h('div', { class: 'day-title' },
         h('h2', { class: 'day-name' }, day.name),
-        h('p', { class: 'card-sub' }, `${day.focus} \u00b7 ${sets} sets \u00b7 about ${fmtMinutes(S.dayEstimateMinutes(app.doc, day))}`)),
-      isNext ? h('span', { class: 'pill is-on' }, 'Next') : null),
+        isNext ? h('span', { class: 'pill is-on' }, 'Next') : null),
+      h('p', { class: 'card-sub' }, `${day.focus} \u00b7 ${sets} sets \u00b7 about ${fmtMinutes(S.dayEstimateMinutes(app.doc, day))}`)),
     h('ol', { class: 'slots' }, plan.map((p, i) => h('li', null,
       h('button', { class: 'slot', type: 'button', dataset: { slot: i }, onclick: () => exerciseSheet(app, day.id, i) },
-        h('span', { class: 'slot-no' }, String(i + 1)),
         h('span', { class: 'slot-text' },
           h('span', { class: 'slot-name' }, p.exercise.name, p.swapped ? h('span', { class: 'tag' }, 'Alternate') : null),
-          h('span', { class: 'slot-sub' }, `${p.prescribed.sets} \u00d7 ${p.prescribed.lo}\u2013${p.prescribed.hi}${p.exercise.perSide ? ' per side' : ''} \u00b7 rest ${fmtClock(p.prescribed.rest)}`)),
+          h('span', { class: 'slot-sub' }, `${p.prescribed.sets} \u00d7 ${p.prescribed.lo}\u2013${p.prescribed.hi}${p.exercise.perSide ? ' per side' : ''}`)),
         h('span', { class: `slot-target${p.target == null && p.exercise.load !== 'bodyweight' ? ' is-empty' : ''}` }, targetText(p)),
-        h('span', { class: 'row-chevron' }, icon('right', 18)))))));
+        chevron())))));
 }
 
 export function programScreen(app) {
   const next = S.nextDay(app.doc);
   const easing = app.doc.settings.easeIn && DAYS.some((day) => S.completionsOf(app.doc, day.id) < 2);
   return {
+    bar: navBar({ title: 'Program', large: true }),
     body: [
       titleBar({ title: 'Program', eyebrow: 'Four days, upper and lower' }),
-      h('p', { class: 'lead is-page' }, 'Each muscle group is trained twice a week. Tap an exercise for its cues, its target and its alternate.'),
-      easing ? h('p', { class: 'note is-page' }, 'Ease-in is on: until a day has been done twice, its 3-set exercises show 2 sets.') : null,
       DAYS.map((day) => dayCard(app, day, day.id === next.id)),
+      h('div', { class: 'page-notes' },
+        note('Each muscle group is trained twice a week. Tap an exercise for its cues, its target and its alternate.'),
+        easing ? note('Ease-in is on: until a day has been done twice, its 3-set exercises show 2 sets.') : null),
     ],
   };
 }

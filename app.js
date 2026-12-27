@@ -11,6 +11,7 @@ import * as store from './storage.js';
 import * as S from './session.js';
 import { defaultDoc } from './model.js';
 import { fmtClock } from './format.js';
+import { navBar } from './screens/parts.js';
 import { APP_VERSION } from './version.js';
 import { setupScreen } from './screens/setup.js';
 import { todayScreen } from './screens/today.js';
@@ -377,12 +378,12 @@ function errorScreen(error) {
   return {
     key: 'error',
     body: h('div', { class: 'empty' },
-      h('h1', { class: 'title' }, 'Something went wrong'),
+      h('h1', { class: 'title' }, 'Something Went Wrong'),
       h('p', { class: 'lead' }, 'This screen could not be shown. Your log is still stored on this phone.'),
       h('p', { class: 'fineprint' }, String((error && error.message) || error)),
       h('div', { class: 'footer-actions' },
         h('button', { class: 'btn btn-primary', type: 'button', onclick: () => { app.ui = freshUi(); render(); } }, 'Back to Today'),
-        h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => app.exportBackup() }, 'Export backup'))),
+        h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => app.exportBackup() }, 'Export Backup'))),
   };
 }
 
@@ -407,17 +408,17 @@ function tabBar() {
         class: `tab${on ? ' is-on' : ''}`, type: 'button', 'aria-current': on ? 'page' : null,
         dataset: { tab: tab.id }, onclick: () => app.tab(tab.id),
       },
-      h('span', { class: 'tab-icon' }, icon(tab.icon, 26), tab.id === 'today' && active ? h('span', { class: 'tab-dot' }) : null),
+      h('span', { class: 'tab-icon' }, icon(tab.icon, 26), tab.id === 'today' && active ? h('span', { class: 'tab-dot', role: 'img', 'aria-label': 'Workout in progress' }) : null),
       h('span', { class: 'tab-label' }, tab.label));
     }));
 }
 
-/** Bring the open exercise to the top of the list, under the title bar. */
+/** Bring the open exercise to the top of the list, under the bar. */
 function revealOpenCard(smooth) {
   const main = document.getElementById('screen');
   const card = main && main.querySelector('.ex.is-open');
   if (!card) return;
-  const bar = main.querySelector('.navbar');
+  const bar = document.getElementById('topbar');
   const top = main.scrollTop + card.getBoundingClientRect().top - main.getBoundingClientRect().top - (bar ? bar.offsetHeight : 0) - 12;
   main.scrollTo({ top: Math.max(0, top), behavior: smooth && !reducedMotion() ? 'smooth' : 'auto' });
 }
@@ -438,6 +439,17 @@ function noteDock() {
   const height = `${dock ? dock.offsetHeight : 0}px`;
   const frame = document.getElementById('frame');
   if (frame && frame.style.getPropertyValue('--dock') !== height) frame.style.setProperty('--dock', height);
+}
+
+/**
+ * A tab has its title in large type at the top of the page. Once that has
+ * scrolled away under the status area, the bar shows it small, as the phone's
+ * own apps do. Noted on the frame, like --dock.
+ */
+function noteScroll() {
+  const main = document.getElementById('screen');
+  const frame = document.getElementById('frame');
+  if (frame) frame.classList.toggle('is-scrolled', Boolean(main) && main.scrollTop > 46);
 }
 
 function render() {
@@ -462,8 +474,12 @@ function render() {
       screen.bottom ? h('div', { class: `bottom bottom-${view.id}`, key: `bottom-${view.id}` }, screen.bottom) : null,
       view.tabs ? tabBar() : null)
     : null;
+  // What floats at the top: a pushed screen's bar, a tab's small title, or only the fade under the status area.
+  const bar = screen.bar || navBar();
+  const under = bar.classList.contains('is-large') || bar.classList.contains('is-bare') ? '' : ' has-bar';
   root = morph(root, h('div', { class: 'app', id: 'app' },
-    h('main', { class: `screen screen-${view.id}${entering ? ` enter-${entering}` : ''}`, id: 'screen', key }, screen.body),
+    h('main', { class: `screen screen-${view.id}${under}${entering ? ` enter-${entering}` : ''}`, id: 'screen', key }, screen.body),
+    bar,
     dock));
   noteDock();
 
@@ -481,6 +497,7 @@ function render() {
   } else {
     shownOpen = null;
   }
+  noteScroll();
 
   wake.want(inWorkout);
   ticker.run(inWorkout);
@@ -598,6 +615,9 @@ function listen() {
       for (const chart of document.querySelectorAll('.chart.has-tip')) chart.classList.remove('has-tip');
     }
   }, true);
+
+  // Scrolling does not bubble, so it is caught on the way down. Only the screen itself is of interest.
+  document.addEventListener('scroll', (event) => { if (event.target && event.target.id === 'screen') noteScroll(); }, { capture: true, passive: true });
 
   // No long-press menu on controls.
   document.addEventListener('contextmenu', (event) => { if (!isField(event.target)) event.preventDefault(); });

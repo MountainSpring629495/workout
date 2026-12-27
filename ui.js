@@ -120,46 +120,69 @@ export function morph(from, to) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Icons: original line drawings on a 24 px grid                       */
+/* Icons: one family of original drawings on a 24 px grid              */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Two kinds, as on the phone itself. What you tap to do something is a line
+ * drawing: one weight of line, round ends, round corners. What names a place
+ * (the four tabs) or marks a result (a record, a streak) is a solid shape.
+ *
+ * A part is a line path (a string), or one of:
+ *   { ring: [cx, cy, r] }        a circle, as a line
+ *   { frame: [x, y, w, h, r] }   a rounded rectangle, as a line
+ *   { dot: [cx, cy, r] }         a filled circle
+ *   { bar: [x, y, w, h, r] }     a filled rounded rectangle
+ *   { solid: d }                 a filled shape with softened corners
+ *   { cut: d }                   a filled shape with holes cut through it
+ */
+const row = (y) => `M6.4 ${y}a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0zM11.4 ${y - 1}h5.2a1 1 0 0 1 0 2h-5.2a1 1 0 0 1 0-2z`;
+
 const ICONS = {
-  check: ['M5 12.5l4.5 4.5L19 7.5'],
+  check: ['M5 12.75l4.25 4.25L19 7.25'],
   plus: ['M12 5v14M5 12h14'],
   minus: ['M5 12h14'],
-  close: ['M6 6l12 12M18 6L6 18'],
-  right: ['M9 5l7 7-7 7'],
-  left: ['M15 5l-7 7 7 7'],
-  down: ['M5 9l7 7 7-7'],
-  swap: ['M4 8h13l-3.5-3.5M20 16H7l3.5 3.5'],
+  close: ['M6.5 6.5l11 11M17.5 6.5l-11 11'],
+  right: ['M9.5 5.5L16 12l-6.5 6.5'],
+  left: ['M14.5 5.5L8 12l6.5 6.5'],
+  down: ['M5.5 9.25L12 15.75l6.5-6.5'],
+  swap: ['M7.5 4.5L4 8l3.5 3.5M4 8h16M16.5 12.5L20 16l-3.5 3.5M20 16H4'],
   up: ['M12 19V5M6 11l6-6 6 6'],
   flat: ['M5 12h14M13 6l6 6-6 6'],
   drop: ['M12 5v14M6 13l6 6 6-6'],
   dash: ['M7 12h10'],
-  today: ['M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11'],
-  progress: ['M4 19V5M4 19h16M7.5 15l3.5-4 3 2.5 4.5-6'],
-  program: ['M9 7h10M9 12h10M9 17h10M5 7h.01M5 12h.01M5 17h.01'],
-  settings: ['M4 8h9M17 8h3M4 16h3M11 16h9', { circle: [15, 8, 2] }, { circle: [9, 16, 2] }],
-  timer: [{ circle: [12, 13, 7] }, 'M12 13V9.5M9.5 3h5'],
-  clock: [{ circle: [12, 12, 8] }, 'M12 8v4l2.5 2.5'],
-  star: [{ fill: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.8z' }],
-  bolt: [{ fill: 'M13 3L5 13.5h6L10 21l8.5-11H12.5z' }],
-  export: ['M12 15V4M8 8l4-4 4 4M5 13v5a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18v-5'],
-  import: ['M12 4v11M8 11l4 4 4-4M5 13v5a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18v-5'],
-  info: [{ circle: [12, 12, 8.5] }, 'M12 11v5M12 7.8h.01'],
-  alert: ['M12 4.5l8.5 14.5h-17zM12 10v4M12 16.6h.01'],
-  table: ['M4 6h16v12H4zM4 10h16M4 14h16M10 6v12'],
-  chart: ['M4 19V5M4 19h16M8 15l3.5-4 3 2.5L19 8'],
-  play: [{ fill: 'M8 5.5v13l11-6.5z' }],
+  export: ['M12 14.5V3.5M7.5 8L12 3.5 16.5 8', 'M4.5 15.5V18a2.5 2.5 0 0 0 2.5 2.5h10a2.5 2.5 0 0 0 2.5-2.5v-2.5'],
+  import: ['M12 3.5v11M7.5 10L12 14.5 16.5 10', 'M4.5 15.5V18a2.5 2.5 0 0 0 2.5 2.5h10a2.5 2.5 0 0 0 2.5-2.5v-2.5'],
+  info: [{ ring: [12, 12, 9] }, 'M12 11.25v5.25', { dot: [12, 7.85, 1.15] }],
+  alert: ['M10.27 4.5a2 2 0 0 1 3.46 0l7 12.25a2 2 0 0 1-1.73 3H5a2 2 0 0 1-1.73-3z', 'M12 9.5v4', { dot: [12, 16.6, 1.15] }],
+  table: [{ frame: [3.5, 4.5, 17, 15, 3.5] }, 'M3.5 9.75h17M3.5 14.5h17M9.75 4.5v15'],
+  chart: ['M4 4.5V17a2.5 2.5 0 0 0 2.5 2.5H20', 'M8 14.5l3.5-4 3 2.5L19 7.5'],
+  // A dumbbell seen from the side: the bar, and two plates at each end.
+  today: [{ bar: [2, 10.85, 20, 2.3, 1.15] }, { bar: [2.9, 7.6, 2.7, 8.8, 1.35] }, { bar: [6.3, 4.4, 4, 15.2, 1.8] }, { bar: [13.7, 4.4, 4, 15.2, 1.8] }, { bar: [18.4, 7.6, 2.7, 8.8, 1.35] }],
+  // Three bars, each taller than the last.
+  progress: [{ bar: [3.5, 12.5, 4.5, 8.5, 1.6] }, { bar: [9.75, 8, 4.5, 13, 1.6] }, { bar: [16, 3, 4.5, 18, 1.6] }],
+  // The plan: a card with its list cut through it.
+  program: [{ cut: `M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5z${row(8)}${row(12)}${row(16)}` }],
+  // A gear with eight teeth.
+  settings: [{ cut: 'M10.3 4.9l.27-2.49a9.7 9.7 0 0 1 2.86 0l.27 2.49a7.3 7.3 0 0 1 2.11.88l1.96-1.58a9.7 9.7 0 0 1 2.03 2.03l-1.58 1.96a7.3 7.3 0 0 1 .88 2.11l2.49.27a9.7 9.7 0 0 1 0 2.86l-2.49.27a7.3 7.3 0 0 1-.88 2.11l1.58 1.96a9.7 9.7 0 0 1-2.03 2.03l-1.96-1.58a7.3 7.3 0 0 1-2.11.88l-.27 2.49a9.7 9.7 0 0 1-2.86 0l-.27-2.49a7.3 7.3 0 0 1-2.11-.88L6.23 19.8a9.7 9.7 0 0 1-2.03-2.03l1.58-1.96a7.3 7.3 0 0 1-.88-2.11l-2.49-.27a9.7 9.7 0 0 1 0-2.86l2.49-.27a7.3 7.3 0 0 1 .88-2.11L4.2 6.23A9.7 9.7 0 0 1 6.23 4.2l1.96 1.58a7.3 7.3 0 0 1 2.11-.88zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z', soft: true }],
+  // A padlock: what is here stays here.
+  lock: ['M8 10.5V8a4 4 0 0 1 8 0v2.5', { bar: [5, 10.25, 14, 10.75, 3] }],
+  star: [{ solid: 'M12 3.4l2.65 5.45 6 .85-4.35 4.2 1.05 5.95L12 17.05 6.65 19.85l1.05-5.95-4.35-4.2 6-.85z' }],
+  bolt: [{ solid: 'M13.4 3L5.4 13.25h5.35L9.6 21l8-10.25h-5.35z' }],
 };
 
+function drawn(part) {
+  if (typeof part === 'string') return s('path', { d: part });
+  if (part.ring) return s('circle', { cx: part.ring[0], cy: part.ring[1], r: part.ring[2] });
+  if (part.frame) return s('rect', { x: part.frame[0], y: part.frame[1], width: part.frame[2], height: part.frame[3], rx: part.frame[4] });
+  if (part.dot) return s('circle', { cx: part.dot[0], cy: part.dot[1], r: part.dot[2], class: 'icon-fill' });
+  if (part.bar) return s('rect', { x: part.bar[0], y: part.bar[1], width: part.bar[2], height: part.bar[3], rx: part.bar[4], class: 'icon-fill' });
+  if (part.solid) return s('path', { d: part.solid, class: 'icon-solid' });
+  return s('path', { d: part.cut, class: part.soft ? 'icon-solid' : 'icon-fill', 'fill-rule': 'evenodd' });
+}
+
 export function icon(name, size = 24) {
-  const parts = (ICONS[name] || []).map((part) => {
-    if (typeof part === 'string') return s('path', { d: part });
-    if (part.circle) return s('circle', { cx: part.circle[0], cy: part.circle[1], r: part.circle[2] });
-    return s('path', { d: part.fill, class: 'icon-fill' });
-  });
-  return s('svg', { class: `icon icon-${name}`, width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true' }, parts);
+  return s('svg', { class: `icon icon-${name}`, width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true' }, (ICONS[name] || []).map(drawn));
 }
 
 /* ------------------------------------------------------------------ */

@@ -73,17 +73,17 @@ export class PhonePage {
           && a.effect && a.effect.getComputedTiming().iterations !== Infinity
           && a.effect.target && a.effect.target !== el && a.effect.target.contains(el));
         if (moving) return { animating: true };
-        // What is in a sheet, or in the bar that stays at the top of a screen, does not scroll with the screen.
+        // What is in a sheet, or in the bar that floats over the top of a screen, does not scroll with the screen.
         const scroller = el.closest('.sheet, .navbar') ? null : el.closest('main');
         if (scroller && performance.now() - window.__scrolledAt < 200) return { scrolling: true };
         let box = el.getBoundingClientRect();
         let scrolled = false;
         if (scroller) {
-          // The part of the scrolling area a finger can reach: below the bar at its top, and above whatever floats at its bottom.
+          // The part of the scrolling area a finger can reach: below the bar that floats at its top, and above whatever floats at its bottom.
           const frame = scroller.getBoundingClientRect();
-          const bar = scroller.querySelector('.navbar');
+          const bar = document.querySelector('.navbar');
           const floating = document.getElementById('dock')?.firstElementChild;
-          const top = frame.top + (bar ? bar.offsetHeight : 0);
+          const top = bar ? Math.max(frame.top, bar.getBoundingClientRect().bottom) : frame.top;
           const bottom = floating ? Math.min(frame.bottom, floating.getBoundingClientRect().top) : frame.bottom;
           if (box.top < top + 4 || box.bottom > bottom - 4) {
             el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
