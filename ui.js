@@ -157,6 +157,13 @@ const ICONS = {
   alert: ['M10.27 4.5a2 2 0 0 1 3.46 0l7 12.25a2 2 0 0 1-1.73 3H5a2 2 0 0 1-1.73-3z', 'M12 9.5v4', { dot: [12, 16.6, 1.15] }],
   table: [{ frame: [3.5, 4.5, 17, 15, 3.5] }, 'M3.5 9.75h17M3.5 14.5h17M9.75 4.5v15'],
   chart: ['M4 4.5V17a2.5 2.5 0 0 0 2.5 2.5H20', 'M8 14.5l3.5-4 3 2.5L19 7.5'],
+  // Three colours overlapping.
+  swatch: [{ ring: [8.5, 9, 5] }, { ring: [15.5, 9, 5] }, { ring: [12, 15, 5] }],
+  // An icon on a Home Screen, with a small barbell on it.
+  appicon: [{ frame: [3.5, 3.5, 17, 17, 5] }, 'M8 12h8M9.75 9.5v5M14.25 9.5v5'],
+  copy: [{ frame: [8.5, 8.5, 12, 12, 3] }, 'M15.5 5v-.25a1.75 1.75 0 0 0-1.75-1.75h-8.5A1.75 1.75 0 0 0 3.5 4.75v8.5A1.75 1.75 0 0 0 5.25 15H5.5'],
+  calendar: [{ frame: [3.5, 5, 17, 15.5, 3.5] }, 'M3.5 10h17M8 3v3.5M16 3v3.5'],
+  clock: [{ ring: [12, 12, 8.75] }, 'M12 7.5V12l3 2'],
   // A dumbbell seen from the side: the bar, and two plates at each end.
   today: [{ bar: [2, 10.85, 20, 2.3, 1.15] }, { bar: [2.9, 7.6, 2.7, 8.8, 1.35] }, { bar: [6.3, 4.4, 4, 15.2, 1.8] }, { bar: [13.7, 4.4, 4, 15.2, 1.8] }, { bar: [18.4, 7.6, 2.7, 8.8, 1.35] }],
   // Three bars, each taller than the last.
@@ -380,11 +387,13 @@ export function toggle({ checked, label, onChange }) {
     h('span', { class: 'switch-track', 'aria-hidden': 'true' }));
 }
 
-export function segmented({ options, value, label, onChange }) {
-  return h('div', { class: 'segmented', role: 'group', 'aria-label': label },
+/** A row of choices of which one is on. `name` lets a test, or a style, find the control and its choices. */
+export function segmented({ options, value, label, onChange, name }) {
+  return h('div', { class: 'segmented', role: 'group', 'aria-label': label, dataset: { seg: name } },
     options.map((option) => h('button', {
       class: `segment${option.value === value ? ' is-on' : ''}`, type: 'button',
       'aria-pressed': String(option.value === value),
+      dataset: { value: option.value },
       onclick: () => onChange(option.value),
     }, option.label)));
 }

@@ -2,6 +2,7 @@
 
 import { h, icon } from '../ui.js';
 import { OUTCOME_LABEL } from '../format.js';
+import { iconFile } from '../themes.js';
 
 /** Large title at the top of a tab. */
 export function titleBar({ eyebrow, title, trailing }) {
@@ -93,7 +94,31 @@ export function tile(label, value, unit) {
     h('span', { class: 'tile-value' }, value, unit ? h('span', { class: 'tile-unit' }, ` ${unit}`) : null));
 }
 
-/** The app's own icon, as on the Home Screen. */
-export function appMark(size = 72) {
-  return h('img', { class: 'mark', src: 'icons/icon.svg', width: size, height: size, alt: '' });
+/**
+ * One of the app's Home Screen icons, by its id, with the corners the Home
+ * Screen gives it. The picture is 180 pixels square, which is 60 points on the
+ * phone: shown at that size or smaller it is as sharp as on the Home Screen.
+ */
+export function appMark(id, size = 60) {
+  return h('img', { class: 'mark', src: iconFile(id), width: size, height: size, alt: '', draggable: 'false' });
+}
+
+/** The app's own mark where no particular icon is meant: a dumbbell on a roundel of glass. */
+export function emblem(size = 96) {
+  return h('span', { class: 'emblem', style: { '--size': `${size}px` } }, icon('today', Math.round(size * 0.52)));
+}
+
+/**
+ * How far a figure has moved: an arrow for the direction and the size of the
+ * move beside it. The arrow says which way; the colour only agrees with it.
+ */
+export function delta(change, unit = '') {
+  if (change == null) return null;
+  if (change === 0) return h('span', { class: 'delta is-flat' }, 'No change');
+  const up = change > 0;
+  const size = Math.round(Math.abs(change) * 10) / 10;
+  return h('span', { class: `delta is-${up ? 'up' : 'down'}` },
+    icon(up ? 'up' : 'drop', 14),
+    h('span', { class: 'sr-only' }, up ? 'Up ' : 'Down '),
+    `${size}${unit ? ` ${unit}` : ''}`);
 }

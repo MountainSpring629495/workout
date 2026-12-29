@@ -10,6 +10,7 @@ import { h, morph, icon, closeAllSheets, toast } from './ui.js';
 import * as store from './storage.js';
 import * as S from './session.js';
 import { defaultDoc } from './model.js';
+import { DEFAULT_TINT, isTint, isIcon, iconFile } from './themes.js';
 import { fmtClock } from './format.js';
 import { navBar } from './screens/parts.js';
 import { APP_VERSION } from './version.js';
@@ -17,7 +18,9 @@ import { setupScreen } from './screens/setup.js';
 import { todayScreen } from './screens/today.js';
 import { workoutScreen } from './screens/workout.js';
 import { summaryScreen } from './screens/summary.js';
-import { progressScreen } from './screens/progress.js';
+import { progressScreen, historyScreen } from './screens/progress.js';
+import { liftScreen } from './screens/lift.js';
+import { themeScreen, appIconScreen, installScreen } from './screens/appearance.js';
 import { programScreen } from './screens/program.js';
 import { settingsScreen, equipmentScreen, exportBackup } from './screens/settings.js';
 
@@ -29,7 +32,15 @@ const TABS = [
 ];
 
 /** Screens pushed on top of a tab. */
-const ROUTES = { workout: workoutScreen, summary: summaryScreen, equipment: equipmentScreen };
+const ROUTES = {
+  workout: workoutScreen,
+  summary: summaryScreen,
+  equipment: equipmentScreen,
+  theme: themeScreen,
+  appicon: appIconScreen,
+  lift: liftScreen,
+  history: historyScreen,
+};
 
 /** A workout opened again within this time comes straight back; an older one waits on Today. */
 const REOPEN_WITHIN_MS = 6 * 60 * 60 * 1000;
@@ -40,8 +51,10 @@ const freshUi = () => ({
   enter: null,
   enterUntil: 0,
   setupStep: 0,
+  // In a browser, the screen that says how to add the app to the Home Screen, with the choice of icon.
+  install: false,
   cuesOpen: {},
-  progress: { exerciseId: null, metric: 'e1rm', table: {} },
+  progress: { view: 'overview', exerciseId: null, metric: 'e1rm', range: '12w', dayId: null, load: 'sets', table: {} },
   dumbbellForm: null,
 });
 
@@ -358,10 +371,10 @@ const app = {
     else toast(`Version ${APP_VERSION} is the latest`);
   },
 
-  /** Width available to a chart inside a card. */
+  /** Width available to a chart inside a card: the frame, less the page's margins and the card's own. */
   chartWidth() {
     const frame = document.getElementById('frame');
-    return Math.max(240, Math.min(frame ? frame.clientWidth : 402, 560) - 64);
+    return Math.max(240, Math.min(frame ? frame.clientWidth : 402, 560) - 72);
   },
 };
 
@@ -389,10 +402,12 @@ function errorScreen(error) {
 
 function currentScreen() {
   const { doc, ui } = app;
+  if (ui.install && !app.standalone) return { id: 'install', tabs: false, screen: installScreen(app) };
   if (!doc.setupComplete) return { id: 'setup', tabs: false, screen: setupScreen(app) };
   const top = ui.stack[ui.stack.length - 1];
   if (top && ROUTES[top.name]) {
-    const tabs = top.name === 'equipment' || (top.name === 'summary' && !top.fresh);
+    // A workout has the screen to itself, and so does the summary of one just finished. Anything else keeps the tab bar.
+    const tabs = top.name !== 'workout' && !(top.name === 'summary' && top.fresh);
     return { id: top.name, tabs, screen: ROUTES[top.name](app, top) };
   }
   const tab = TABS.find((t) => t.id === ui.tab) || TABS[0];
@@ -401,7 +416,10 @@ function currentScreen() {
 
 function tabBar() {
   const active = Boolean(app.doc.activeSession);
-  return h('nav', { class: 'tabbar', key: 'tabbar', 'aria-label': 'Sections' },
+  // Which tab is open is marked by a piece of glass behind it, which slides to the next one: --tab is where it sits.
+  const at = Math.max(0, TABS.findIndex((tab) => tab.id === app.ui.tab));
+  return h('nav', { class: 'tabbar', key: 'tabbar', 'aria-label': 'Sections', style: { '--tab': String(at) } },
+    h('span', { class: 'tab-lozenge', 'aria-hidden': 'true' }),
     TABS.map((tab) => {
       const on = tab.id === app.ui.tab;
       return h('button', {
@@ -452,8 +470,24 @@ function noteScroll() {
   if (frame) frame.classList.toggle('is-scrolled', Boolean(main) && main.scrollTop > 46);
 }
 
+/**
+ * The theme is an attribute on the page, and the styles do the rest. The icon
+ * is the one the page names for the Home Screen: the phone reads it when the
+ * app is added there, and not again.
+ */
+function applyAppearance() {
+  const look = app.doc.settings.appearance || {};
+  const tint = isTint(look.tint) ? look.tint : DEFAULT_TINT;
+  const page = document.documentElement;
+  if (page.dataset.tint !== tint) page.dataset.tint = tint;
+  const link = document.querySelector('link[rel="apple-touch-icon"]');
+  const file = iconFile(look.icon);
+  if (link && link.getAttribute('href') !== file) link.setAttribute('href', file);
+}
+
 function render() {
   if (!root) return;
+  applyAppearance();
   let view;
   try {
     view = currentScreen();
@@ -476,7 +510,9 @@ function render() {
     : null;
   // What floats at the top: a pushed screen's bar, a tab's small title, or only the fade under the status area.
   const bar = screen.bar || navBar();
-  const under = bar.classList.contains('is-large') || bar.classList.contains('is-bare') ? '' : ' has-bar';
+  // The content starts below the bar wherever the bar holds a title or a button from the outset.
+  const empty = !bar.querySelector('.nav-back, .nav-action') && (bar.classList.contains('is-large') || bar.classList.contains('is-bare'));
+  const under = empty ? '' : ' has-bar';
   root = morph(root, h('div', { class: 'app', id: 'app' },
     h('main', { class: `screen screen-${view.id}${under}${entering ? ` enter-${entering}` : ''}`, id: 'screen', key }, screen.body),
     bar,
@@ -649,6 +685,10 @@ function listen() {
 
 async function boot() {
   listen();
+  // An address that names an icon is opened to add the app to the Home Screen with it. The page
+  // names that picture to the phone at once, before the stored settings have been read.
+  const linked = new URLSearchParams(window.location.search).get('icon');
+  if (isIcon(linked)) document.querySelector('link[rel="apple-touch-icon"]')?.setAttribute('href', iconFile(linked));
   try {
     const loaded = await store.load();
     if (loaded.doc) app.doc = S.repairDoc(loaded.doc);
@@ -664,6 +704,17 @@ async function boot() {
   const active = app.doc.activeSession;
   if (active && app.doc.setupComplete && app.now() - Date.parse(active.startedAt) < REOPEN_WITHIN_MS) {
     app.ui.stack = [{ name: 'workout' }];
+  }
+
+  // An address that names an icon asks for that one on the Home Screen. In a
+  // browser, that is what the page was opened for, so it starts on how to add it.
+  const wanted = new URLSearchParams(window.location.search).get('icon');
+  if (isIcon(wanted)) {
+    if (app.doc.settings.appearance.icon !== wanted) {
+      app.doc.settings.appearance.icon = wanted;
+      persist();
+    }
+    if (!app.standalone) app.ui.install = true;
   }
 
   root = document.getElementById('app');

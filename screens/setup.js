@@ -1,7 +1,7 @@
 /** First-run setup: equipment, then the week. Every value has a working default. */
 
 import { h, icon } from '../ui.js';
-import { appMark, section } from './parts.js';
+import { emblem, section, banner } from './parts.js';
 import { barsEditor, platesEditor, cableEditor, dumbbellEditor, daysEditor, easeInEditor } from './equipment.js';
 import { backupFileInput } from './settings.js';
 
@@ -19,7 +19,7 @@ const STEPS = [
   },
   {
     id: 'dumbbells', title: 'Dumbbells',
-    lead: 'Optional. List the weights you own so the dumbbell alternates can be used.',
+    lead: 'Filled in for a pair of Bowflex SelectTech 552 dumbbells. Change the list if yours are different, or clear it if you have none.',
     body: (app) => section(null, dumbbellEditor(app)),
   },
   {
@@ -35,9 +35,15 @@ const POINTS = [
   ['lock', 'Works with No Signal', 'Everything runs and stays on this phone. Nothing is sent anywhere.'],
 ];
 
-function welcome() {
+function welcome(app) {
   return h('div', { class: 'welcome' },
-    appMark(96),
+    // In a browser, what is set up here stays in the browser. The Home Screen icon has a log of its own.
+    app.standalone ? null : banner({
+      key: 'n-install', tone: 'info', iconName: 'export', title: 'Add to Home Screen First',
+      text: 'Set the app up from its own icon. What you enter here in the browser stays in the browser.',
+      action: h('button', { class: 'btn btn-fill btn-small', type: 'button', dataset: { action: 'install' }, onclick: () => app.view((ui) => { ui.install = true; }) }, 'Show Me How'),
+    }),
+    emblem(96),
     h('h1', { class: 'welcome-title' }, 'Your Training Log'),
     h('p', { class: 'welcome-lead' }, 'A four-day program on your own equipment, with every set recorded and every next weight decided.'),
     h('ul', { class: 'points' }, POINTS.map(([name, title, text]) => h('li', { class: 'point' },
@@ -59,7 +65,7 @@ export function setupScreen(app) {
   };
 
   const body = index === 0
-    ? welcome()
+    ? welcome(app)
     : [
       h('header', { class: 'setup-head' },
         h('div', { class: 'steps', role: 'img', 'aria-label': `Step ${index} of ${STEPS.length - 1}` },

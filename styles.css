@@ -6,15 +6,20 @@
  * phone's Appearance is Automatic, the app changes at sunset and sunrise with
  * everything else, also while it is open.
  *
- * The look follows the phone's own apps, and the rule throughout is restraint.
+ * The look is the phone's own: glass over light.
+ *   Light     the page is lit from the top in the colour of the theme, softly.
+ *             It does not scroll; everything else moves over it.
+ *   Glass     what holds content is a pane that lets that light through, with
+ *             a bright upper edge. What floats over the content (the bars,
+ *             the sheets, the rest timer) is clearer glass that blurs what
+ *             passes behind it and is rimmed with light.
  *   Type      the system face in the phone's own text sizes (34, 28, 22, 20,
  *             17, 15, 13, 12), in three weights. Figures in the rounded face.
- *   Colour    one accent, kept for the main action, what is selected, what is
- *             done, and the data in a chart. Everything else is neutral.
- *   Shape     flat cards on a grouped background; capsules for controls and
- *             circles for marks, their corners following one another.
- *   Depth     only what floats over the content is glass: the bars, sheets
- *             and the rest timer. Nothing else has a shadow.
+ *   Colour    one accent, chosen by the owner: the main action, what is
+ *             selected, what is done, the data in a chart. Good and bad
+ *             results keep colours of their own whatever the theme.
+ *   Shape     capsules for controls, circles for marks, large round corners
+ *             that follow one another.
  *
  * Reduce Transparency, Increase Contrast and Reduce Motion are respected.
  *
@@ -33,8 +38,6 @@
 
   --bg: #F2F2F7;
   --surface: #FFFFFF;
-  --sheet: rgba(250, 250, 252, 0.94);
-  --sheet-solid: #F8F8FA;
   --fill: rgba(120, 120, 128, 0.12);
   --fill-2: rgba(120, 120, 128, 0.18);
   --press: rgba(120, 120, 128, 0.22);
@@ -42,14 +45,25 @@
   --line: rgba(60, 60, 67, 0.14);
 
   --text: #000000;
-  --text-2: rgba(60, 60, 67, 0.78);
-  --text-3: rgba(60, 60, 67, 0.72);
+  --text-2: rgba(60, 60, 67, 0.82);
+  --text-3: rgba(60, 60, 67, 0.76);
   /* For marks that are not read: arrows, empty circles. Fainter than any text may be. */
   --glyph: rgba(60, 60, 67, 0.32);
 
-  --accent: #0A7D52;
+  /*
+   * The theme. A theme block further down replaces these five.
+   *   --accent       the accent as it is used in this appearance
+   *   --accent-deep  the accent dark enough to sit on white, in either appearance
+   *   --tint-1, -2   the two colours of the light behind everything
+   */
+  --accent: #0A7A50;
+  --accent-deep: #0A7A50;
   --accent-ink: #FFFFFF;
-  --accent-soft: rgba(10, 125, 82, 0.12);
+  --tint-1: #30D58A;
+  --tint-2: #2FB8E8;
+
+  /* A result keeps its colour whatever the theme. */
+  --good: #0A7A50;
   --warn: #A9500B;
   --warn-soft: rgba(214, 120, 20, 0.14);
   --star: #FF9F0A;
@@ -57,29 +71,63 @@
   --danger-ink: #FFFFFF;
   --danger-soft: rgba(200, 38, 27, 0.1);
 
-  /* Glass: what floats over the content */
-  --glass: rgba(255, 255, 255, 0.78);
-  --glass-thick: rgba(255, 255, 255, 0.9);
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+
+  /* The light behind everything: how much of each tint, and where. */
+  --glow-1: color-mix(in srgb, var(--tint-1) 24%, transparent);
+  --glow-2: color-mix(in srgb, var(--tint-2) 18%, transparent);
+  --glow-3: color-mix(in srgb, var(--tint-2) 6%, transparent);
+  /*
+   * Sizes and places are in pixels from one edge, so that an element laid over
+   * the frame along that edge and painted with the same value shows exactly
+   * what is behind it. The bars use this to let content fade out under them.
+   *
+   * At the very top and the very bottom the light is faded out to the plain
+   * page colour. Whether the phone draws the status area and the strip by the
+   * Home indicator itself, in that colour, or lets the page run under them,
+   * there is then no line where the two meet.
+   */
+  --backdrop-top: linear-gradient(to bottom, var(--bg), transparent 120px), radial-gradient(660px 560px at 0% -80px, var(--glow-1), transparent 76%), radial-gradient(560px 520px at 112% 10px, var(--glow-2), transparent 74%);
+  --backdrop-bottom: linear-gradient(to top, var(--bg), transparent 96px), radial-gradient(820px 700px at 100% calc(100% + 150px), var(--glow-3), transparent 74%);
+
+  /*
+   * A pane: what holds content. Clear enough to take on the light behind it,
+   * and clearer toward its foot. Nothing is blurred: the light is soft already.
+   */
+  --card: linear-gradient(to bottom, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.58));
+  --card-edge: inset 0 0 0 var(--hair) rgba(255, 255, 255, 0.9), inset 0 1px 0 #FFFFFF, 0 0 0 var(--hair) rgba(30, 34, 64, 0.07);
+  --card-shadow: 0 16px 32px -22px rgba(30, 34, 64, 0.34), 0 1px 3px rgba(30, 34, 64, 0.05);
+
+  /* Glass: what floats over the content. It blurs what passes behind it. */
+  --glass: rgba(255, 255, 255, 0.6);
+  --glass-thick: rgba(255, 255, 255, 0.76);
   --glass-on: rgba(120, 120, 128, 0.16);
-  --glass-shine: rgba(255, 255, 255, 0.9);
-  --glass-rim: rgba(0, 0, 0, 0.07);
-  --glass-shadow: 0 10px 34px rgba(0, 0, 0, 0.13), 0 2px 8px rgba(0, 0, 0, 0.06);
-  --float-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
-  --blur: saturate(180%) blur(22px);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(255, 255, 255, 0.35);
+  --glass-shadow: 0 14px 34px -8px rgba(20, 24, 44, 0.22), 0 2px 8px rgba(20, 24, 44, 0.07);
+  --float-shadow: 0 5px 16px -3px rgba(20, 24, 44, 0.16);
+  /* The rim of light around a piece of glass: bright where the light comes from, and again opposite. */
+  --rim: linear-gradient(150deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.4) 28%, rgba(255, 255, 255, 0.12) 56%, rgba(255, 255, 255, 0.72) 100%);
+  --lens: inset 0 -10px 14px -12px rgba(20, 24, 44, 0.1);
+  --blur: saturate(190%) blur(24px);
   --edge-blur: blur(10px);
-  --scrim: rgba(0, 0, 0, 0.32);
-  --toast: rgba(28, 28, 30, 0.88);
+  --sheet: rgba(250, 250, 252, 0.84);
+  --sheet-solid: #F8F8FA;
+  --scrim: rgba(0, 0, 0, 0.3);
+  --toast: rgba(28, 28, 30, 0.86);
   --toast-ink: #FFFFFF;
 
   /* Charts */
   --grid: rgba(60, 60, 67, 0.12);
   --axis: rgba(60, 60, 67, 0.3);
-  --track: rgba(10, 125, 82, 0.16);
+  --track: color-mix(in srgb, var(--accent) 17%, transparent);
   --wk0: rgba(120, 120, 128, 0.14);
-  --wk1: #62C296;
-  --wk2: #2FA574;
-  --wk3: #0A7D52;
-  --wk4: #07593B;
+  --wk1: color-mix(in srgb, var(--accent) 36%, #FFFFFF);
+  --wk2: color-mix(in srgb, var(--accent) 66%, #FFFFFF);
+  --wk3: var(--accent);
+  --wk4: color-mix(in srgb, var(--accent) 70%, #000000);
+  --hold: rgba(120, 120, 128, 0.4);
+  /* The ring that parts a point from the line it sits on. */
+  --dot-ring: #FFFFFF;
 
   --hair: 0.5px;
   --pad: 16px;
@@ -88,6 +136,7 @@
   --r-well: 16px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --body: -apple-system, system-ui, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --round: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 
   --safe-top: env(safe-area-inset-top, 0px);
@@ -98,54 +147,105 @@
   :root {
     --bg: #000000;
     --surface: #1C1C1E;
-    --sheet: rgba(36, 36, 38, 0.93);
-    --sheet-solid: #242426;
     --fill: rgba(120, 120, 128, 0.24);
     --fill-2: rgba(120, 120, 128, 0.34);
     --press: rgba(255, 255, 255, 0.12);
     --knob: #636366;
-    --line: rgba(84, 84, 88, 0.6);
+    --line: rgba(120, 120, 128, 0.4);
 
     --text: #FFFFFF;
-    --text-2: rgba(235, 235, 245, 0.66);
-    --text-3: rgba(235, 235, 245, 0.56);
+    --text-2: rgba(235, 235, 245, 0.7);
+    --text-3: rgba(235, 235, 245, 0.64);
     --glyph: rgba(235, 235, 245, 0.3);
 
     --accent: #3DDC91;
-    --accent-ink: #03150D;
-    --accent-soft: rgba(61, 220, 145, 0.16);
+    --accent-ink: #06080A;
+
+    --good: #3DDC91;
     --warn: #FFB259;
     --warn-soft: rgba(255, 178, 89, 0.16);
     --star: #FFD60A;
-    --danger: #FF6B5E;
+    --danger: #FF8A7E;
     --danger-ink: #2A0A07;
     --danger-soft: rgba(255, 107, 94, 0.16);
 
-    --glass: rgba(44, 44, 46, 0.76);
-    --glass-thick: rgba(44, 44, 46, 0.9);
-    --glass-on: rgba(255, 255, 255, 0.13);
-    --glass-shine: rgba(255, 255, 255, 0.16);
-    --glass-rim: rgba(0, 0, 0, 0.5);
-    --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.35);
-    --float-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+    --accent-soft: color-mix(in srgb, var(--accent) 17%, transparent);
+
+    --glow-1: color-mix(in srgb, var(--tint-1) 30%, transparent);
+    --glow-2: color-mix(in srgb, var(--tint-2) 22%, transparent);
+    --glow-3: color-mix(in srgb, var(--tint-2) 18%, transparent);
+
+    /* In the dark a pane is smoked glass: it holds the light back, so what is written on it stays clear. */
+    --card: linear-gradient(to bottom, rgba(54, 54, 60, 0.62), rgba(40, 40, 46, 0.62));
+    --card-edge: inset 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    --card-shadow: 0 16px 32px -20px rgba(0, 0, 0, 0.8);
+
+    --glass: rgba(64, 64, 72, 0.56);
+    --glass-thick: rgba(46, 46, 52, 0.76);
+    --glass-on: rgba(255, 255, 255, 0.14);
+    --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+    --glass-shadow: 0 16px 38px -8px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --float-shadow: 0 5px 16px -3px rgba(0, 0, 0, 0.5);
+    --rim: linear-gradient(150deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.14) 28%, rgba(255, 255, 255, 0.04) 56%, rgba(255, 255, 255, 0.3) 100%);
+    --lens: inset 0 -10px 14px -12px rgba(0, 0, 0, 0.35);
+    --sheet: rgba(38, 38, 42, 0.8);
+    --sheet-solid: #242426;
     --scrim: rgba(0, 0, 0, 0.5);
-    --toast: rgba(244, 244, 246, 0.92);
+    --toast: rgba(244, 244, 246, 0.9);
     --toast-ink: #000000;
 
-    --grid: rgba(84, 84, 88, 0.5);
+    --grid: rgba(120, 120, 128, 0.34);
     --axis: rgba(235, 235, 245, 0.3);
-    --track: rgba(61, 220, 145, 0.2);
+    --track: color-mix(in srgb, var(--accent) 22%, transparent);
     --wk0: rgba(120, 120, 128, 0.24);
-    --wk1: #1F6B4A;
-    --wk2: #27916A;
-    --wk3: #32B87E;
-    --wk4: #3DDC91;
+    --wk1: color-mix(in srgb, var(--accent) 34%, #101012);
+    --wk2: color-mix(in srgb, var(--accent) 56%, #101012);
+    --wk3: color-mix(in srgb, var(--accent) 78%, #101012);
+    --wk4: var(--accent);
+    --hold: rgba(160, 160, 168, 0.5);
+    --dot-ring: #1C1C1F;
   }
 }
 
-/* Reduce Transparency: what floats becomes solid, and nothing is blurred. */
+/*
+ * The themes. Each names its accent for a light page (dark enough for white
+ * text on it, and to be read on a pane), its accent for a dark page (bright
+ * enough for dark text on it), and the two colours of the light behind
+ * everything. tests/themes.test.js works out the contrast of every pair.
+ * Green is the one in the blocks above.
+ */
+:root[data-tint="teal"] { --accent: #0A7680; --accent-deep: #0A7680; --tint-1: #2CCFDD; --tint-2: #4A8CFF; }
+:root[data-tint="blue"] { --accent: #0B62D6; --accent-deep: #0B62D6; --tint-1: #3D95FF; --tint-2: #8A7BFF; }
+:root[data-tint="indigo"] { --accent: #4E46D6; --accent-deep: #4E46D6; --tint-1: #7B74FF; --tint-2: #C36BFF; }
+:root[data-tint="purple"] { --accent: #8A3DCF; --accent-deep: #8A3DCF; --tint-1: #B06BFF; --tint-2: #FF6FB5; }
+:root[data-tint="pink"] { --accent: #C2226A; --accent-deep: #C2226A; --tint-1: #FF5C9D; --tint-2: #FF9A5C; }
+:root[data-tint="red"] { --accent: #C62828; --accent-deep: #C62828; --tint-1: #FF5A52; --tint-2: #FF9F45; }
+:root[data-tint="orange"] { --accent: #B04C08; --accent-deep: #B04C08; --tint-1: #FF9230; --tint-2: #FFD23F; }
+:root[data-tint="gold"] { --accent: #8A6200; --accent-deep: #8A6200; --tint-1: #F5BC2F; --tint-2: #FF9A4A; }
+:root[data-tint="graphite"] { --accent: #54575E; --accent-deep: #54575E; --tint-1: #9AA0AE; --tint-2: #B9BECB; }
+
+@media (prefers-color-scheme: dark) {
+  :root[data-tint="teal"] { --accent: #4FD6E3; }
+  :root[data-tint="blue"] { --accent: #5CA8FF; }
+  :root[data-tint="indigo"] { --accent: #9C97FF; }
+  :root[data-tint="purple"] { --accent: #C993FF; }
+  :root[data-tint="pink"] { --accent: #FF80B2; }
+  :root[data-tint="red"] { --accent: #FF766C; }
+  :root[data-tint="orange"] { --accent: #FFA54D; }
+  :root[data-tint="gold"] { --accent: #FFD15C; }
+  :root[data-tint="graphite"] { --accent: #B6BAC4; }
+}
+
+/*
+ * Until the app has read which theme is in use, the page is plain. Otherwise it
+ * would open lit in green for a moment and then turn to the colour chosen.
+ */
+:root:not([data-tint]) { --glow-1: transparent; --glow-2: transparent; --glow-3: transparent; }
+
+/* Reduce Transparency: panes and glass become solid, and nothing is blurred. */
 @media (prefers-reduced-transparency: reduce) {
   :root {
+    --card: var(--surface);
     --glass: var(--surface);
     --glass-thick: var(--surface);
     --sheet: var(--sheet-solid);
@@ -154,15 +254,21 @@
   }
 }
 
-/* Increase Contrast: firmer lines and darker secondary text. */
+/* Increase Contrast: solid panes, firmer lines and darker secondary text. */
 @media (prefers-contrast: more) {
   :root {
     --line: rgba(60, 60, 67, 0.5);
     --text-2: rgba(0, 0, 0, 0.9);
     --text-3: rgba(0, 0, 0, 0.8);
     --glyph: rgba(0, 0, 0, 0.6);
+    --card: var(--surface);
+    --card-edge: inset 0 0 0 1px rgba(0, 0, 0, 0.3);
     --glass: var(--surface);
-    --glass-rim: rgba(0, 0, 0, 0.4);
+    --glass-thick: var(--surface);
+    --glass-edge: inset 0 0 0 1px rgba(0, 0, 0, 0.4);
+    --glow-1: transparent;
+    --glow-2: transparent;
+    --glow-3: transparent;
   }
 }
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
@@ -171,7 +277,8 @@
     --text-2: rgba(255, 255, 255, 0.92);
     --text-3: rgba(255, 255, 255, 0.82);
     --glyph: rgba(255, 255, 255, 0.6);
-    --glass-rim: rgba(255, 255, 255, 0.4);
+    --card-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+    --glass-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
   }
 }
 
@@ -200,7 +307,7 @@ body {
   overscroll-behavior: none;
   background: var(--bg);
   color: var(--text);
-  font: 17px/22px -apple-system, system-ui, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font: 17px/22px var(--body);
   -webkit-font-smoothing: antialiased;
   -webkit-user-select: none;
   user-select: none;
@@ -228,7 +335,8 @@ input:focus-visible { outline: 0; }
   max-width: 560px;
   margin: 0 auto;
   overflow: hidden;
-  background: var(--bg);
+  /* The light behind everything. It belongs to the frame, so it stays put while the content moves over it. */
+  background: var(--backdrop-top), var(--backdrop-bottom), var(--bg);
 }
 
 .app { position: relative; height: 100%; }
@@ -296,6 +404,10 @@ input:focus-visible { outline: 0; }
  * and fades out behind it, and its buttons are glass. It is laid over the
  * frame rather than stuck to the top of the scrolling area, so where it sits
  * does not depend on that area's padding.
+ *
+ * What the content fades into is the frame's own background, painted again
+ * here: the bar starts at the frame's top edge and is as wide, so the two line
+ * up exactly and the light behind the page shows through unbroken.
  */
 .navbar {
   position: absolute;
@@ -318,6 +430,7 @@ input:focus-visible { outline: 0; }
   top: 0;
   left: 0;
   right: 0;
+  background: var(--backdrop-top), var(--bg);
   -webkit-backdrop-filter: var(--edge-blur);
   backdrop-filter: var(--edge-blur);
   pointer-events: none;
@@ -325,16 +438,14 @@ input:focus-visible { outline: 0; }
 /* Under the status area, always. */
 .navbar::before {
   height: calc(var(--safe-top) + 12px);
-  background: linear-gradient(to bottom, var(--bg) 0%, color-mix(in srgb, var(--bg) 72%, transparent) 60%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
-  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 45%, rgba(0, 0, 0, 0.6) 72%, transparent);
+  mask-image: linear-gradient(to bottom, #000 45%, rgba(0, 0, 0, 0.6) 72%, transparent);
 }
 /* Under the bar itself, when there is something in it. */
 .navbar::after {
   bottom: -24px;
-  background: linear-gradient(to bottom, var(--bg) 0%, color-mix(in srgb, var(--bg) 94%, transparent) 74%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 74%, transparent);
-  mask-image: linear-gradient(to bottom, #000 74%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 78%, rgba(0, 0, 0, 0.6) 90%, transparent);
+  mask-image: linear-gradient(to bottom, #000 78%, rgba(0, 0, 0, 0.6) 90%, transparent);
   transition: opacity 0.25s var(--ease);
 }
 .navbar.is-bare::after { display: none; }
@@ -350,6 +461,7 @@ input:focus-visible { outline: 0; }
 #frame.is-scrolled .navbar.is-large::after, #frame.is-scrolled .navbar.is-large .navbar-title { opacity: 1; }
 
 .nav-back, .nav-action {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -359,17 +471,37 @@ input:focus-visible { outline: 0; }
   background: var(--glass);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
-  box-shadow: var(--float-shadow), inset 0 0 0 var(--hair) var(--glass-rim), inset 0 1px 0 var(--glass-shine);
+  box-shadow: var(--float-shadow), var(--glass-edge), var(--lens);
   font-size: 17px;
   line-height: 22px;
   font-weight: 600;
+  white-space: nowrap;
   pointer-events: auto;
   transition: transform 0.2s var(--ease), opacity 0.2s;
 }
 .nav-back { width: 44px; color: var(--text); }
 .nav-back .icon { margin-left: -2px; }
 .nav-action { padding: 0 18px; color: var(--accent); }
-.nav-back:active, .nav-action:active { transform: scale(0.94); opacity: 0.7; }
+.nav-back:active, .nav-action:active { transform: scale(1.08); }
+
+/*
+ * The rim of light around a piece of glass. A hairline all the way round,
+ * drawn as a gradient so that it is bright where the light comes from and
+ * again at the opposite corner, as on the phone's own glass.
+ */
+.nav-back::after, .nav-action::after, .tabbar::after, .bottom-workout::after, .dock .btn-fill::after, .toast::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: var(--rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
 
 /* ------------------------------------------------------------------ */
 /* The dock, and the tab bar in it                                     */
@@ -389,23 +521,34 @@ input:focus-visible { outline: 0; }
   pointer-events: none;
 }
 .dock > * { pointer-events: auto; }
+/*
+ * Behind it the content fades into the frame's own background, painted again
+ * here from the bottom edge up. Under glass alone the fade is light, so that
+ * what scrolls past still shows through the glass. Under a button with words
+ * beneath it, the content is gone before it reaches them.
+ */
 .dock::before {
   content: "";
   position: absolute;
   z-index: -1;
   inset: 0;
-  background: linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 80%, transparent) 50%, transparent 100%);
+  background: var(--backdrop-bottom), var(--bg);
   -webkit-backdrop-filter: var(--edge-blur);
   backdrop-filter: var(--edge-blur);
-  -webkit-mask-image: linear-gradient(to top, #000 45%, transparent);
-  mask-image: linear-gradient(to top, #000 45%, transparent);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 17%, rgba(0, 0, 0, 0.5) 42%, transparent 86%);
+  mask-image: linear-gradient(to top, #000 0%, #000 17%, rgba(0, 0, 0, 0.5) 42%, transparent 86%);
   pointer-events: none;
+}
+.dock:has(> .bottom:not(.bottom-workout))::before {
+  -webkit-mask-image: linear-gradient(to top, #000 52%, rgba(0, 0, 0, 0.8) 72%, transparent);
+  mask-image: linear-gradient(to top, #000 52%, rgba(0, 0, 0, 0.8) 72%, transparent);
 }
 
 .bottom { display: flex; flex-direction: column; }
 
-/* A capsule of glass. */
+/* A capsule of glass. The tab that is open is marked by a second, smaller piece that slides from one to the next. */
 .tabbar {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 2px;
@@ -417,9 +560,23 @@ input:focus-visible { outline: 0; }
   background: var(--glass);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
-  box-shadow: var(--glass-shadow), inset 0 0 0 var(--hair) var(--glass-rim), inset 0 1px 0 var(--glass-shine);
+  box-shadow: var(--glass-shadow), var(--glass-edge), var(--lens);
+}
+.tab-lozenge {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 14px) / 4);
+  border-radius: 999px;
+  background: var(--glass-on);
+  box-shadow: var(--glass-edge);
+  transform: translateX(calc(var(--tab, 0) * (100% + 2px)));
+  transition: transform 0.5s var(--spring);
+  pointer-events: none;
 }
 .tab {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -430,11 +587,11 @@ input:focus-visible { outline: 0; }
   color: var(--text-2);
   font-size: 10px;
   line-height: 12px;
-  font-weight: 600;
-  transition: background 0.3s var(--ease), color 0.2s, transform 0.2s var(--ease);
+  font-weight: 500;
+  transition: color 0.25s, transform 0.25s var(--spring);
 }
-.tab.is-on { background: var(--glass-on); color: var(--accent); }
-.tab:active { transform: scale(0.94); }
+.tab.is-on { color: var(--accent); font-weight: 600; }
+.tab:active { transform: scale(1.06); }
 .tab-icon { position: relative; }
 .tab-dot {
   position: absolute;
@@ -444,7 +601,7 @@ input:focus-visible { outline: 0; }
   height: 9px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--surface) 70%, transparent);
 }
 
 /* ------------------------------------------------------------------ */
@@ -476,20 +633,28 @@ input:focus-visible { outline: 0; }
   text-align: center;
   transition: transform 0.2s var(--ease), opacity 0.2s;
 }
-.btn:active { transform: scale(0.97); opacity: 0.8; }
-.btn-primary { background: var(--accent); color: var(--accent-ink); }
-.btn-fill { background: var(--fill-2); color: var(--text); }
+.btn:active { transform: scale(0.97); opacity: 0.86; }
+/*
+ * The main action is glass in the colour of the theme: lit along its upper
+ * edge, a shade deeper toward the bottom, with its own colour in its shadow.
+ * The shading only ever darkens, so the words on it keep their contrast.
+ */
+.btn-primary, .btn-danger {
+  background: linear-gradient(to bottom, var(--btn), color-mix(in srgb, var(--btn) 86%, #000000));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), inset 0 0 0 var(--hair) rgba(255, 255, 255, 0.2), 0 10px 22px -12px color-mix(in srgb, var(--btn) 80%, transparent);
+}
+.btn-primary { --btn: var(--accent); color: var(--accent-ink); }
+.btn-danger { --btn: var(--danger); color: var(--danger-ink); }
+.btn-fill { background: var(--fill-2); color: var(--text); box-shadow: var(--glass-edge); }
 .btn-quiet { color: var(--accent); }
-.btn-danger { background: var(--danger); color: var(--danger-ink); }
 .btn-small { width: auto; min-height: 44px; padding: 0 16px; font-size: 15px; line-height: 20px; }
 
-/* Over the content, a filled button is lifted off it and a grey one becomes glass. */
-.dock .btn-primary, .dock .btn-danger { box-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.32); }
+/* Over the content, a grey button is glass in its own right. */
 .dock .btn-fill {
   background: var(--glass);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
-  box-shadow: var(--float-shadow), inset 0 0 0 var(--hair) var(--glass-rim), inset 0 1px 0 var(--glass-shine);
+  box-shadow: var(--float-shadow), var(--glass-edge), var(--lens);
 }
 
 .btn-text {
@@ -519,7 +684,7 @@ input:focus-visible { outline: 0; }
   transition: transform 0.2s var(--ease), background 0.2s, color 0.2s;
 }
 .icon-btn.is-on { background: var(--accent-soft); color: var(--accent); }
-.icon-btn:active { transform: scale(0.92); background: var(--press); }
+.icon-btn:active { transform: scale(1.08); background: var(--press); }
 /* A mark alone, as in a toolbar. */
 .icon-btn.is-plain { background: none; color: var(--text-2); }
 .icon-btn.is-plain.is-on { background: none; color: var(--accent); }
@@ -531,11 +696,13 @@ input:focus-visible { outline: 0; }
 /* Cards, sections, grouped rows                                       */
 /* ------------------------------------------------------------------ */
 
+/* A pane: it lets the light behind the page through, and is lit along its upper edge. */
 .card {
   margin: 0 0 16px;
   padding: 20px;
   border-radius: var(--r-card);
-  background: var(--surface);
+  background: var(--card);
+  box-shadow: var(--card-edge), var(--card-shadow);
 }
 .card-label { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--accent); }
 .card-title { font-size: 17px; line-height: 22px; font-weight: 600; }
@@ -546,7 +713,7 @@ input:focus-visible { outline: 0; }
 .section-title { margin: 0 4px 10px; font-size: 20px; line-height: 25px; font-weight: 700; }
 .section > .card { margin-bottom: 0; }
 
-.group { border-radius: var(--r-card); background: var(--surface); overflow: hidden; }
+.group { border-radius: var(--r-card); background: var(--card); box-shadow: var(--card-edge), var(--card-shadow); overflow: hidden; }
 .group + .group, .card + .group { margin-top: 12px; }
 
 .row {
@@ -591,16 +758,17 @@ input:focus-visible { outline: 0; }
   margin: 0 0 16px;
   padding: 16px 20px;
   border-radius: var(--r-card);
-  background: var(--surface);
+  background: var(--card);
+  box-shadow: var(--card-edge), var(--card-shadow);
 }
 .banner-icon { flex: none; padding-top: 1px; color: var(--accent); }
 .banner-text { flex: 1; min-width: 0; }
 .banner-title { font-weight: 600; }
 .banner-body { margin-top: 2px; font-size: 15px; line-height: 20px; color: var(--text-2); }
 .banner .btn { margin-top: 12px; }
-.banner.is-warn { background: var(--warn-soft); }
+.banner.is-warn { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--card); }
 .banner.is-warn .banner-icon { color: var(--warn); }
-.banner.is-danger { background: var(--danger-soft); }
+.banner.is-danger { background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--card); }
 .banner.is-danger .banner-icon { color: var(--danger); }
 
 .pill {
@@ -631,7 +799,7 @@ input:focus-visible { outline: 0; }
   font-weight: 600;
   white-space: nowrap;
 }
-.badge.is-progress, .badge.is-top { color: var(--accent); }
+.badge.is-progress, .badge.is-top { color: var(--good); }
 .badge.is-miss { color: var(--warn); }
 
 .tag {
@@ -646,8 +814,8 @@ input:focus-visible { outline: 0; }
   vertical-align: 2px;
 }
 
-/* The app's own icon, shown in the app. */
-.mark { display: block; border-radius: 22.5%; box-shadow: 0 14px 30px -14px rgba(0, 0, 0, 0.4); }
+/* One of the app's icons, shown in the app with the corners the Home Screen gives it. */
+.mark { display: block; border-radius: 22.5%; box-shadow: 0 10px 22px -10px rgba(0, 0, 0, 0.4), 0 0 0 var(--hair) rgba(0, 0, 0, 0.08); }
 
 /* ------------------------------------------------------------------ */
 /* Controls                                                            */
@@ -677,18 +845,20 @@ input:focus-visible { outline: 0; }
 }
 .stepper-value:focus { color: var(--accent); }
 /* A count that is never typed, in a row of settings. */
-.stepper-compact { grid-template-columns: 44px minmax(60px, auto) 44px; height: 44px; background: var(--fill); }
+.stepper-compact { grid-template-columns: 44px minmax(60px, auto) 44px; height: 44px; background: var(--fill); box-shadow: var(--glass-edge); }
 .stepper-compact .stepper-btn { height: 44px; color: var(--text); }
 .stepper-text { text-align: center; font-size: 15px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.switch { position: relative; flex: none; display: inline-flex; padding: 7px 0; }
+/* A switch in the phone's current shape: a long track and a capsule for a knob, which swells under the finger. */
+.switch { position: relative; flex: none; display: inline-flex; padding: 8px 0; }
 .switch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
 .switch-track {
   position: relative;
-  width: 51px;
-  height: 31px;
+  width: 62px;
+  height: 28px;
   border-radius: 999px;
   background: var(--fill-2);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
   transition: background 0.25s var(--ease);
 }
 .switch-track::after {
@@ -696,15 +866,17 @@ input:focus-visible { outline: 0; }
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 27px;
-  height: 27px;
-  border-radius: 50%;
+  width: 38px;
+  height: 24px;
+  border-radius: 999px;
   background: #FFFFFF;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22), 0 0 0 var(--hair) rgba(0, 0, 0, 0.06);
-  transition: transform 0.3s var(--spring);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), inset 0 -1px 1px rgba(0, 0, 0, 0.05);
+  transition: transform 0.35s var(--spring);
 }
 .switch input:checked + .switch-track { background: var(--accent); }
 .switch input:checked + .switch-track::after { transform: translateX(20px); }
+.switch:active .switch-track::after { transform: scale(1.12, 1.18); }
+.switch:active input:checked + .switch-track::after { transform: translateX(20px) scale(1.12, 1.18); }
 .switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .segmented {
@@ -714,9 +886,10 @@ input:focus-visible { outline: 0; }
   padding: 3px;
   border-radius: 999px;
   background: var(--fill);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 .segment { min-height: 44px; border-radius: 999px; color: var(--text-2); font-size: 15px; line-height: 20px; font-weight: 600; transition: background 0.25s var(--ease), color 0.2s; }
-.segment.is-on { background: var(--knob); color: var(--text); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 0 0 var(--hair) rgba(0, 0, 0, 0.04); }
+.segment.is-on { background: var(--knob); color: var(--text); box-shadow: 0 2px 7px rgba(0, 0, 0, 0.14), 0 0 0 var(--hair) rgba(0, 0, 0, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.3); }
 
 .select { position: relative; display: flex; align-items: center; min-height: 44px; border-radius: 999px; background: var(--fill); }
 .select select {
@@ -805,6 +978,10 @@ input:focus-visible { outline: 0; }
 .range-form { display: grid; grid-template-columns: 1fr 1fr 1fr auto; align-items: end; gap: 8px; margin-top: 16px; }
 .range-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 18px; color: var(--text-2); }
 .card > .btn-text { margin: 6px 0 -10px -6px; }
+.card-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; margin: 6px -6px -10px; }
+.card-actions:empty { display: none; }
+.preset-name { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; font-size: 15px; line-height: 20px; font-weight: 600; }
+.preset-name .icon { color: var(--accent); stroke-width: 2.6; }
 
 /* ------------------------------------------------------------------ */
 /* Sheets and toasts                                                   */
@@ -833,7 +1010,7 @@ input:focus-visible { outline: 0; }
   background: var(--sheet);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
-  box-shadow: 0 -4px 44px rgba(0, 0, 0, 0.2), inset 0 0 0 var(--hair) var(--glass-rim), inset 0 1px 0 var(--glass-shine);
+  box-shadow: 0 -4px 44px rgba(0, 0, 0, 0.22), var(--glass-edge), inset 0 0 0 var(--hair) rgba(255, 255, 255, 0.22);
   transform: translateY(calc(100% + 24px));
   transition: transform 0.5s var(--spring);
 }
@@ -857,6 +1034,7 @@ input:focus-visible { outline: 0; }
   pointer-events: none;
 }
 .toast {
+  position: relative;
   max-width: 86%;
   padding: 12px 20px;
   border-radius: 999px;
@@ -879,6 +1057,18 @@ input:focus-visible { outline: 0; }
 /* ------------------------------------------------------------------ */
 
 .welcome { display: flex; flex-direction: column; align-items: center; padding: 56px 8px 0; text-align: center; }
+.welcome .banner { align-self: stretch; margin: -40px -8px 32px; text-align: left; }
+/* The app's own mark: a dumbbell in the colour of the theme, on a roundel of glass. */
+.emblem {
+  display: grid;
+  place-items: center;
+  width: var(--size, 96px);
+  height: var(--size, 96px);
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: var(--card-edge), 0 20px 40px -20px color-mix(in srgb, var(--accent) 70%, transparent), var(--card-shadow);
+  color: var(--accent);
+}
 .welcome-title { margin: 28px 0 8px; font-size: 34px; line-height: 41px; font-weight: 700; }
 .welcome-lead { max-width: 320px; margin-bottom: 40px; color: var(--text-2); }
 .points { display: flex; flex-direction: column; gap: 24px; width: 100%; padding: 0 12px; text-align: left; }
@@ -1017,7 +1207,7 @@ input:focus-visible { outline: 0; }
 .set { margin-top: 4px; padding-top: 2px; padding-bottom: 2px; border-radius: 999px; transition: background 0.3s var(--ease); }
 .set-no { text-align: center; font-family: var(--round); font-size: 15px; font-weight: 600; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .set-bw { text-align: center; font-size: 15px; color: var(--text-2); }
-.set.is-current { background: var(--fill); }
+.set.is-current { background: var(--fill); box-shadow: var(--glass-edge); }
 .set.is-current .set-no { color: var(--text); }
 .set.is-current .stepper-btn { color: var(--text); }
 .set.is-done .set-no { color: var(--accent); }
@@ -1038,8 +1228,8 @@ input:focus-visible { outline: 0; }
 }
 .set.is-current .check {
   background: #FFFFFF;
-  color: #0A7D52;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16), 0 0 0 var(--hair) rgba(0, 0, 0, 0.05);
+  color: var(--accent-deep);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.18), 0 0 0 var(--hair) rgba(0, 0, 0, 0.05), inset 0 -1px 1px rgba(0, 0, 0, 0.06);
 }
 .check.is-done, .set.is-current .check.is-done {
   background: var(--accent);
@@ -1057,18 +1247,20 @@ input:focus-visible { outline: 0; }
 .swap-label { margin-bottom: 2px; font-size: 13px; line-height: 18px; color: var(--text-2); }
 .swap-name { font-weight: 600; }
 .swap-setup { margin-top: 2px; font-size: 15px; line-height: 20px; color: var(--text-2); }
-.swap-card .btn { margin-top: 12px; background: var(--surface); }
+.swap-card .btn { margin-top: 12px; background: var(--card); }
 
 /* The rest timer: a pane of glass of its own, thick enough for the time to read over whatever is behind it. */
 .bottom-workout {
+  position: relative;
   padding: 12px 12px 14px 22px;
   border-radius: 32px;
   background: var(--glass-thick);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
-  box-shadow: var(--glass-shadow), inset 0 0 0 var(--hair) var(--glass-rim), inset 0 1px 0 var(--glass-shine);
+  box-shadow: var(--glass-shadow), var(--glass-edge), var(--lens);
 }
-.bottom-workout .btn-fill { background: var(--fill-2); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.bottom-workout .btn-fill { background: var(--fill-2); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--glass-edge); }
+.bottom-workout .btn-fill::after { content: none; }
 .rest-row { display: flex; align-items: center; gap: 8px; }
 .rest-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .rest-time { font-family: var(--round); font-size: 34px; line-height: 38px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -1089,7 +1281,8 @@ input:focus-visible { outline: 0; }
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  background: var(--accent);
+  background: linear-gradient(to bottom, var(--accent), color-mix(in srgb, var(--accent) 84%, #000000));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 14px 26px -12px color-mix(in srgb, var(--accent) 80%, transparent);
   color: var(--accent-ink);
 }
 .hero-badge .icon { stroke-width: 2.4; }
@@ -1098,7 +1291,7 @@ input:focus-visible { outline: 0; }
 .hero-sub { color: var(--text-2); font-size: 15px; line-height: 20px; }
 
 /* Three figures side by side on one card. */
-.tiles { display: grid; grid-template-columns: repeat(3, 1fr); margin-bottom: 14px; padding: 16px 0; border-radius: var(--r-card); background: var(--surface); }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); margin-bottom: 14px; padding: 16px 0; border-radius: var(--r-card); background: var(--card); box-shadow: var(--card-edge), var(--card-shadow); }
 .tile { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 0 0 0 20px; }
 .tile + .tile { border-left: var(--hair) solid var(--line); padding-left: 16px; }
 .tile-label { font-size: 13px; line-height: 18px; color: var(--text-2); }
@@ -1159,14 +1352,14 @@ input:focus-visible { outline: 0; }
 .chart-head .icon-btn { margin: -11px -12px -11px 0; }
 .chart-controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .empty-note { font-size: 15px; line-height: 20px; color: var(--text-2); }
-.empty-note.is-card { padding: 16px 20px; border-radius: var(--r-card); background: var(--surface); }
+.empty-note.is-card { padding: 16px 20px; border-radius: var(--r-card); background: var(--card); box-shadow: var(--card-edge), var(--card-shadow); }
 
 .chart { position: relative; }
 .plot { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
 .grid-line { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
 .axis-text { fill: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
 .series-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-.series-dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.series-dot { fill: var(--accent); stroke: var(--dot-ring); stroke-width: 2; }
 .end-label { fill: var(--text); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .crosshair { stroke: var(--axis); stroke-width: 1; shape-rendering: crispEdges; display: none; }
 .pick-dot { display: none; }
@@ -1223,6 +1416,183 @@ input:focus-visible { outline: 0; }
 .data thead th { font-size: 13px; line-height: 18px; color: var(--text-2); }
 .data tbody th { white-space: nowrap; }
 .data tbody tr:last-child th, .data tbody tr:last-child td { border-bottom: 0; }
+
+/* ------------------------------------------------------------------ */
+/* Appearance: themes and the app icon                                 */
+/* ------------------------------------------------------------------ */
+
+/* The colours a disc can be: one class for each theme and each icon tile. Two shades, the lighter above. */
+.c-green { --c1: #5CEBA3; --c2: #0A9A5F; }
+.c-teal { --c1: #6FECEA; --c2: #0A8795; }
+.c-blue { --c1: #62C9FF; --c2: #1B63DE; }
+.c-indigo { --c1: #A3A5FF; --c2: #4338CA; }
+.c-purple { --c1: #D7A4FF; --c2: #7B31D4; }
+.c-pink { --c1: #FFA3C8; --c2: #D4286C; }
+.c-red { --c1: #FF9F8C; --c2: #D22C30; }
+.c-orange { --c1: #FFC24D; --c2: #F0562F; }
+.c-gold { --c1: #FFDB6B; --c2: #DE8510; }
+.c-graphite { --c1: #A9AEB8; --c2: #4A4D56; }
+.c-black { --c1: #4A4D54; --c2: #050506; }
+.c-white { --c1: #FFFFFF; --c2: #E1E4EA; --c-ink: #2B2E36; }
+
+.tints { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px 0; margin: 0 -10px; }
+.tints.is-six { grid-template-columns: repeat(6, 1fr); margin: 0 -12px; }
+.tint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 70px;
+  padding: 4px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+  transition: transform 0.25s var(--spring);
+}
+.tint-dot {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: linear-gradient(to bottom, var(--c1), var(--c2));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 0 0 var(--hair) rgba(0, 0, 0, 0.14), 0 6px 12px -6px rgba(0, 0, 0, 0.4);
+  color: var(--c-ink, #FFFFFF);
+}
+.tints.is-six .tint-dot { width: 40px; height: 40px; }
+.tint-dot .icon { stroke-width: 2.8; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3)); }
+.c-white .tint-dot .icon { filter: none; }
+/* Black on a dark page and white on a light one would vanish without an edge. */
+.c-black .tint-dot { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.28), 0 6px 12px -6px rgba(0, 0, 0, 0.4); }
+.c-white .tint-dot { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2), 0 6px 12px -6px rgba(0, 0, 0, 0.4); }
+/* The one in use wears a ring, a little way off, in the colour of the text. */
+.tint.is-on .tint-dot { outline: 2px solid var(--text); outline-offset: 3px; }
+.tint.is-on .tint-name { color: var(--text); font-weight: 600; }
+.tint:active { transform: scale(1.08); }
+
+.designs { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0 -8px; }
+.design {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+  transition: transform 0.25s var(--spring);
+}
+.design.is-on .mark { outline: 2px solid var(--text); outline-offset: 3px; }
+.design.is-on .design-name { color: var(--text); font-weight: 600; }
+.design:active { transform: scale(1.06); }
+
+/* The icon as it will sit on a Home Screen: at its real size, with the app's name under it. */
+.icon-stage { display: flex; justify-content: center; padding: 10px 0 26px; }
+.home-icon { display: flex; flex-direction: column; align-items: center; gap: 7px; font-size: 12px; line-height: 16px; font-weight: 500; }
+.home-icon .mark { box-shadow: 0 16px 28px -14px rgba(0, 0, 0, 0.5), 0 0 0 var(--hair) rgba(0, 0, 0, 0.08); }
+
+.install-head { margin: -8px 0 4px; padding: 0 12px; text-align: center; }
+.install-title { font-size: 28px; line-height: 34px; font-weight: 700; }
+.install-head .lead { margin-bottom: 20px; }
+.screen-install > .section { margin-top: 32px; }
+
+.howto { display: flex; flex-direction: column; gap: 16px; list-style: none; }
+.howto-step { display: flex; gap: 14px; }
+.howto-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--round);
+  font-size: 15px;
+  font-weight: 600;
+}
+.howto-text { flex: 1; min-width: 0; padding-top: 2px; font-size: 16px; line-height: 21px; }
+.howto-text .btn { margin-top: 10px; }
+
+.linkbox {
+  padding: 12px 14px;
+  border-radius: var(--r-well);
+  background: var(--fill);
+  font-size: 15px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* ------------------------------------------------------------------ */
+/* Progress: views, figures, lists of lifts                            */
+/* ------------------------------------------------------------------ */
+
+.views { margin: 0 0 16px; }
+.filter { margin: 0 0 16px; }
+.view-lead { margin: 0 4px 12px; font-size: 15px; line-height: 20px; color: var(--text-2); }
+
+/* Three figures under the week's main one, ruled off from it. */
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); margin: 18px -20px -2px; padding-top: 14px; border-top: var(--hair) solid var(--line); }
+.kpi { min-width: 0; display: flex; flex-direction: column; gap: 1px; padding-left: 20px; }
+.kpi + .kpi { padding-left: 16px; border-left: var(--hair) solid var(--line); }
+.kpi-label { font-size: 13px; line-height: 18px; color: var(--text-2); }
+.kpi-value { font-family: var(--round); font-size: 22px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kpi-unit { font-size: 15px; font-weight: 500; color: var(--text-2); }
+
+/* Four figures under a chart, each over its name. */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); margin: 18px -12px 0; padding-top: 14px; border-top: var(--hair) solid var(--line); }
+.stat-item { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; }
+.stat-item + .stat-item { border-left: var(--hair) solid var(--line); }
+.stat-item-value { font-family: var(--round); font-size: 17px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat-item-label { font-size: 12px; line-height: 16px; color: var(--text-2); }
+
+.row.insight { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
+.row.insight .row-chevron { align-self: center; }
+.insight-mark { padding-top: 1px; }
+.insight-mark.is-good { color: var(--good); }
+.insight-mark.is-quiet { color: var(--text-2); }
+.insight-mark.is-star { color: var(--star); }
+
+.row-more .row-title { color: var(--accent); }
+
+/* A lift in a list: its name, the shape of its last sessions, where it stands and how far it has moved. */
+.row.lift { gap: 10px; }
+.lift-spark { flex: none; display: grid; place-items: center; }
+.spark { display: block; overflow: visible; }
+.spark-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.spark-dot { fill: var(--accent); }
+.lift-figure { flex: none; display: flex; flex-direction: column; align-items: flex-end; min-width: 58px; }
+.lift-value { font-family: var(--round); font-size: 17px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* How far a figure has moved. The arrow says which way; the colour only agrees with it. */
+.delta { display: inline-flex; align-items: center; gap: 2px; color: var(--text-2); font-size: 13px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.delta.is-up { color: var(--good); }
+.delta.is-down { color: var(--warn); }
+.delta .icon { stroke-width: 2.6; }
+
+.col-bar { fill: var(--accent); }
+.col-bar.is-part { fill: var(--track); }
+.col-stub { fill: var(--glyph); }
+.chart.has-tip .col-bar.is-picked { stroke: var(--text); stroke-width: 2; }
+.key-part { background: var(--track); }
+
+/* How exercises ended. A result keeps its colour whatever the theme, and the legend gives each its mark. */
+.mix-progress { fill: var(--good); }
+.mix-hold { fill: var(--hold); }
+.mix-miss { fill: var(--warn); }
+.legend.is-outcomes { gap: 6px 18px; margin-top: 4px; font-size: 13px; line-height: 18px; }
+.outcome strong { color: var(--text); font-family: var(--round); font-size: 15px; font-variant-numeric: tabular-nums; }
+.outcome .icon { stroke-width: 2.6; }
+.outcome.is-progress .icon { color: var(--good); }
+.outcome.is-miss .icon { color: var(--warn); }
+
+/* The head of a lift's own screen. */
+.detail-head { padding: 4px 4px 18px; }
+.detail-title { margin-top: 2px; font-size: 28px; line-height: 34px; font-weight: 700; }
+.detail-next { margin-top: 6px; font-size: 15px; line-height: 20px; color: var(--text-2); }
 
 /* ------------------------------------------------------------------ */
 /* Motion                                                              */

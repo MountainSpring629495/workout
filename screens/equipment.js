@@ -2,7 +2,7 @@
 
 import { h, icon, counter, toggle, numberField, parseNumber } from '../ui.js';
 import * as E from '../engine.js';
-import { STANDARD_PLATES, HORN_PLATE_SIZES } from '../model.js';
+import { STANDARD_PLATES, HORN_PLATE_SIZES, DUMBBELL_PRESETS, dumbbellPreset } from '../model.js';
 import { fmtWeight, WEEK_ORDER, WEEKDAYS_LONG } from '../format.js';
 import { group, row, note } from './parts.js';
 
@@ -139,8 +139,10 @@ export function dumbbellEditor(app) {
     });
   };
   const remove = (weight) => app.update((doc) => { doc.settings.dumbbells = doc.settings.dumbbells.filter((w) => w !== weight); });
+  const preset = dumbbellPreset(s.dumbbells);
   return [
     h('div', { class: 'card' },
+      preset ? h('p', { class: 'preset-name', dataset: { preset: preset.id } }, icon('check', 16), preset.name) : null,
       s.dumbbells.length
         ? h('div', { class: 'chips' }, s.dumbbells.map((w) => h('button', {
           class: 'chip is-removable', type: 'button', key: `db-${w}`, 'aria-label': `Remove ${fmtWeight(w)} pounds`,
@@ -152,9 +154,16 @@ export function dumbbellEditor(app) {
         h('label', { class: 'range-field' }, h('span', null, 'To'), field('to', '50', 'Heaviest dumbbell in pounds')),
         h('label', { class: 'range-field' }, h('span', null, 'Step'), field('step', '5', 'Step between dumbbells in pounds')),
         h('button', { class: 'btn btn-fill btn-small', type: 'button', dataset: { action: 'add-dumbbells' }, onclick: add }, 'Add')),
-      s.dumbbells.length
-        ? h('button', { class: 'btn-text is-muted', type: 'button', dataset: { action: 'clear-dumbbells' }, onclick: () => app.update((doc) => { doc.settings.dumbbells = []; }) }, 'Clear All')
-        : null),
+      h('div', { class: 'card-actions' },
+        // A set that fills the list in one tap, offered whenever the list is not already it.
+        preset ? null : DUMBBELL_PRESETS.map((set) => h('button', {
+          class: 'btn-text', type: 'button', dataset: { action: 'use-preset', preset: set.id },
+          onclick: () => app.update((doc) => { doc.settings.dumbbells = [...set.weights]; }),
+        }, `Use ${set.name.replace(/^Bowflex /, '')}`)),
+        s.dumbbells.length
+          ? h('button', { class: 'btn-text is-muted', type: 'button', dataset: { action: 'clear-dumbbells' }, onclick: () => app.update((doc) => { doc.settings.dumbbells = []; }) }, 'Clear All')
+          : null)),
+    preset ? note(`The ${preset.weights.length} settings of a pair of ${preset.name} dumbbells, ${fmtWeight(preset.weights[0])} to ${fmtWeight(preset.weights[preset.weights.length - 1])} lb each.`) : null,
     note('Weights are per dumbbell. For one pair, fill in From only. Tap a weight to remove it.'),
     note('Dumbbell alternates in the program stay unavailable until weights are listed here.'),
   ];

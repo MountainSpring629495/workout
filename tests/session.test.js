@@ -254,6 +254,7 @@ describe('A workout in progress survives closing the app', () => {
 describe('Swapping to an alternate', () => {
   test('a dumbbell alternate needs dumbbells', () => {
     const doc = defaultDoc();
+    doc.settings.dumbbells = [];
     assert.equal(S.swapSlot(doc, 'upper-a', 2), false);
     doc.settings.dumbbells = [15, 20, 25];
     assert.equal(S.swapSlot(doc, 'upper-a', 2), true);
@@ -314,6 +315,19 @@ describe('Figures for the screens', () => {
     assert.equal(fifth.previous, doc.sessions[0]);
     assert.ok(fifth.change > 0);
     assert.ok(fifth.records.length > 0);
+  });
+
+  test('a session in two figures is the summary\u2019s sets and minutes, read from that session alone', () => {
+    const doc = defaultDoc();
+    for (let i = 0; i < 5; i++) runWorkout(doc, T0 + i * 86400000);
+    for (const session of doc.sessions) {
+      const sum = S.sessionSummary(doc, session);
+      assert.deepEqual(S.sessionBrief(session), { done: sum.done, minutes: sum.minutes });
+    }
+    assert.deepEqual(S.sessionBrief(doc.sessions[0]), { done: 12, minutes: 13 });
+    // A session with no end on record has no length; one that ended at once still counts a minute.
+    assert.deepEqual(S.sessionBrief({ ...doc.sessions[0], finishedAt: undefined }), { done: 12, minutes: 0 });
+    assert.deepEqual(S.sessionBrief({ ...doc.sessions[0], finishedAt: doc.sessions[0].startedAt }), { done: 12, minutes: 1 });
   });
 
   test('the week overview counts sessions by local day', () => {

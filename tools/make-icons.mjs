@@ -1,14 +1,18 @@
 /**
- * Draws the app icon and writes it at every size the phone asks for.
+ * Draws the app's Home Screen icons and writes them to icons/.
  *
- *   npm run icons                              the option named in CHOSEN below
- *   node tools/make-icons.mjs black            another option (change CHOSEN to keep it)
- *   node tools/make-icons.mjs --all <folder>   every option as an SVG, to compare them
+ *   npm run icons                              every icon the owner can choose, and the standard set
+ *   node tools/make-icons.mjs --all <folder>   every icon as an SVG, to compare them
  *
- * Commit the files it writes to icons/. The phone takes the Home Screen icon
- * when the app is added to the Home Screen, so a new icon shows only after
- * the app is removed and added again. Removing it removes its data: export a
- * backup first and restore it afterwards.
+ * An icon is a drawing on a tile: four drawings (themes.js lists them as
+ * ICON_DESIGNS) on twelve tiles (ICON_COLOURS), so forty-eight in all. Each is
+ * written as icons/app-<drawing>-<tile>.png, 180 by 180, filling the square.
+ * The one in DEFAULT_ICON is also written under the names the page and the
+ * manifest ask for.
+ *
+ * Commit the files it writes. The phone takes the Home Screen icon when the
+ * app is added to the Home Screen, so a different icon shows only on an app
+ * added after it was chosen (Settings, App Icon, in the app, explains how).
  *
  * The drawings are original, and made the way the phone's own icons are: one
  * bold glyph, centred, on a tile that runs from a lighter shade at the top to
@@ -25,11 +29,9 @@ import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ICON_DESIGNS, ICON_COLOURS, DEFAULT_ICON, iconId, parseIcon } from '../themes.js';
 
 const OUT = fileURLToPath(new URL('../icons/', import.meta.url));
-
-/** The option the app ships with. */
-const CHOSEN = 'green';
 
 const GRID = 1024;
 const rect = (x, y, w, h, r) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/>`;
@@ -46,15 +48,26 @@ const barbell = [
 ];
 
 /* The same on a slant: a dumbbell being lifted. */
-const slanted = barbell.map((layer) => `<g transform="rotate(-38 512 512)">${layer}</g>`);
+const dumbbell = barbell.map((layer) => `<g transform="rotate(-38 512 512)">${layer}</g>`);
 
 /* A weight plate seen face on, with its three grips and the hole for the bar cut through it. */
 const grip = (turn) => `<rect x="430" y="270" width="164" height="76" rx="38" transform="rotate(${turn} 512 512)"/>`;
 const plate = ['<g mask="url(#cut)"><circle cx="512" cy="512" r="308"/></g>'];
 const plateCut = `<mask id="cut"><rect width="${GRID}" height="${GRID}" fill="#FFFFFF"/><g fill="#000000"><circle cx="512" cy="512" r="60"/>${grip(0)}${grip(120)}${grip(240)}</g></mask>`;
 
+/* Three bars, each taller than the last: the weights going up. Each is a pane of its own. */
+const bars = [rect(246, 542, 148, 250, 52), rect(438, 392, 148, 400, 52), rect(630, 232, 148, 560, 52)];
+
+/* The drawings, by the ids themes.js gives them. `scale` evens out how large each looks on the tile. */
+const GLYPHS = {
+  barbell: { layers: barbell, scale: 1.04 },
+  dumbbell: { layers: dumbbell, scale: 1 },
+  plate: { layers: plate, defs: plateCut, scale: 1 },
+  bars: { layers: bars, scale: 0.96 },
+};
+
 /*
- * The options.
+ * The tiles, by the ids themes.js gives them.
  *   bg     the tile: top, middle, bottom
  *   ink    the glyph: top, bottom
  *   rim    the light along its upper edges
@@ -62,25 +75,38 @@ const plateCut = `<mask id="cut"><rect width="${GRID}" height="${GRID}" fill="#F
  *   shadow how strong that shadow is
  *   glow   a light behind the glyph, for a dark tile
  */
-const OPTIONS = {
-  green: { no: 1, glyph: barbell, scale: 1.04, bg: ['#5CEBA3', '#1FC57B', '#068E58'], ink: ['#FFFFFF', '#F1FCF6'], rim: '#FFFFFF', deep: '#04563A', shadow: 0.34 },
-  black: { no: 2, glyph: barbell, scale: 1.04, bg: ['#3A3D42', '#17181B', '#050506'], ink: ['#8CF8C8', '#1FCB80'], rim: '#DFFFF1', deep: '#000000', shadow: 0.6, glow: '#2BE08F' },
-  white: { no: 3, glyph: barbell, scale: 1.04, bg: ['#FFFFFF', '#F7F8FA', '#E6E8EE'], ink: ['#3BDD95', '#0A8F5B'], rim: '#C9FFE6', deep: '#0B5F3F', shadow: 0.26 },
-  ember: { no: 4, glyph: slanted, scale: 1, bg: ['#FFC24D', '#FF8A34', '#F2472F'], ink: ['#FFFFFF', '#FFF4EC'], rim: '#FFFFFF', deep: '#8F1E12', shadow: 0.32 },
-  ocean: { no: 5, glyph: plate, defs: plateCut, scale: 1, bg: ['#62C9FF', '#2A8CF5', '#1554D6'], ink: ['#FFFFFF', '#EEF5FF'], rim: '#FFFFFF', deep: '#0B2F86', shadow: 0.34 },
-  graphite: { no: 6, glyph: barbell, scale: 1.04, bg: ['#A9AEB8', '#6C717C', '#3C3F47'], ink: ['#FFFFFF', '#EEF0F4'], rim: '#FFFFFF', deep: '#1D1F24', shadow: 0.36 },
+const WHITE_INK = { ink: ['#FFFFFF', '#F3F6FA'], rim: '#FFFFFF' };
+const TILES = {
+  green: { bg: ['#5CEBA3', '#1FC57B', '#068E58'], ...WHITE_INK, deep: '#04563A', shadow: 0.34 },
+  teal: { bg: ['#6FECEA', '#1BBBC8', '#07808F'], ...WHITE_INK, deep: '#045562', shadow: 0.34 },
+  blue: { bg: ['#62C9FF', '#2A8CF5', '#1554D6'], ...WHITE_INK, deep: '#0B2F86', shadow: 0.34 },
+  indigo: { bg: ['#A3A5FF', '#6360F2', '#3A2FC4'], ...WHITE_INK, deep: '#1F1878', shadow: 0.36 },
+  purple: { bg: ['#D7A4FF', '#A45BF3', '#6E28C9'], ...WHITE_INK, deep: '#3F147A', shadow: 0.36 },
+  pink: { bg: ['#FFA3C8', '#F4568F', '#CB2064'], ...WHITE_INK, deep: '#7A0F3C', shadow: 0.34 },
+  red: { bg: ['#FF9F8C', '#F4544B', '#C9242B'], ...WHITE_INK, deep: '#7A1217', shadow: 0.34 },
+  orange: { bg: ['#FFC24D', '#FF8A34', '#F2472F'], ...WHITE_INK, deep: '#8F1E12', shadow: 0.32 },
+  gold: { bg: ['#FFDB6B', '#F6A823', '#D77A0C'], ...WHITE_INK, deep: '#7C4304', shadow: 0.4 },
+  graphite: { bg: ['#A9AEB8', '#6C717C', '#3C3F47'], ...WHITE_INK, deep: '#1D1F24', shadow: 0.36 },
+  black: { bg: ['#3A3D42', '#17181B', '#050506'], ink: ['#FFFFFF', '#C3C8D2'], rim: '#FFFFFF', deep: '#000000', shadow: 0.6, glow: '#9AA4B8' },
+  white: { bg: ['#FFFFFF', '#F7F8FA', '#E6E8EE'], ink: ['#6A707C', '#2B2E36'], rim: '#C9CED8', deep: '#1D1F24', shadow: 0.22 },
 };
 
+for (const design of ICON_DESIGNS) if (!GLYPHS[design.id]) throw new Error(`themes.js lists a drawing this tool cannot make: ${design.id}`);
+for (const colour of ICON_COLOURS) if (!TILES[colour.id]) throw new Error(`themes.js lists a tile this tool cannot make: ${colour.id}`);
+
 /**
- * One option as an SVG.
+ * One icon as an SVG, by its id ("barbell-green").
  * corner: radius of the tile's corners on the 1024 grid (0 fills the square)
  * shrink: the glyph's size relative to the drawing
  * sized: give the drawing a size in pixels, which a browser needs to draw it at one
  */
-function drawing(name, { corner = 0, shrink = 1, sized = false } = {}) {
-  const { glyph, defs = '', scale, bg, ink, rim, deep, shadow, glow } = OPTIONS[name];
+function drawing(id, { corner = 0, shrink = 1, sized = false } = {}) {
+  const icon = parseIcon(id);
+  if (!icon) throw new Error(`There is no icon called "${id}"`);
+  const { layers: glyph, defs = '', scale } = GLYPHS[icon.design.id];
+  const { bg, ink, rim, deep, shadow, glow } = TILES[icon.colour.id];
   const place = `transform="translate(512 512) scale(${(scale * shrink).toFixed(3)}) translate(-512 -512)"`;
-  const title = name[0].toUpperCase() + name.slice(1);
+  const title = `${icon.design.name}, ${icon.colour.name}`;
   // Each layer: its soft shadow, its close shadow, then the pane itself. The one at the back lets a little of the tile through.
   const layers = glyph.map((shapes, i) => `
       <g transform="translate(0 20)" fill="${deep}" opacity="${shadow}" filter="url(#soft)">${shapes}</g>
@@ -144,7 +170,7 @@ function drawing(name, { corner = 0, shrink = 1, sized = false } = {}) {
 `;
 }
 
-/* ---- PNG: 8-bit RGBA with unfiltered rows, which the packaging test reads directly ---- */
+/* ---- PNG: 8-bit RGBA. Each row is stored the way that makes it smallest, as the format allows. ---- */
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -167,18 +193,54 @@ function chunk(type, data) {
   return Buffer.concat([head, data, tail]);
 }
 
+const paeth = (a, b, c) => {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+};
+
+/**
+ * One row, filtered each of the five ways the format has; the one whose bytes
+ * are nearest to nothing is kept, which is the one that packs best.
+ */
+function filterRow(row, above) {
+  const n = row.length;
+  let best = null;
+  let bestScore = Infinity;
+  for (let type = 0; type < 5; type++) {
+    const out = Buffer.alloc(n + 1);
+    out[0] = type;
+    let score = 0;
+    for (let i = 0; i < n; i++) {
+      const left = i >= 4 ? row[i - 4] : 0;
+      const up = above ? above[i] : 0;
+      const corner = above && i >= 4 ? above[i - 4] : 0;
+      const guess = type === 0 ? 0 : type === 1 ? left : type === 2 ? up : type === 3 ? (left + up) >> 1 : paeth(left, up, corner);
+      const value = (row[i] - guess) & 0xff;
+      out[i + 1] = value;
+      score += value < 128 ? value : 256 - value;
+    }
+    if (score < bestScore) { best = out; bestScore = score; }
+  }
+  return best;
+}
+
 function png(size, pixels) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(size, 0);
   header.writeUInt32BE(size, 4);
   header.set([8, 6, 0, 0, 0], 8); // 8 bits, RGBA
   const stride = size * 4;
-  const raw = Buffer.alloc((stride + 1) * size);
-  for (let row = 0; row < size; row++) pixels.copy(raw, row * (stride + 1) + 1, row * stride, (row + 1) * stride);
+  const rows = [];
+  for (let row = 0; row < size; row++) {
+    rows.push(filterRow(pixels.subarray(row * stride, (row + 1) * stride), row ? pixels.subarray((row - 1) * stride, row * stride) : null));
+  }
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', header),
-    chunk('IDAT', deflateSync(raw, { level: 9 })),
+    chunk('IDAT', deflateSync(Buffer.concat(rows), { level: 9 })),
     chunk('IEND', Buffer.alloc(0)),
   ]);
 }
@@ -208,26 +270,32 @@ async function pixelsOf(page, source, size) {
 /* ---- run ---- */
 
 const args = process.argv.slice(2);
+const every = ICON_DESIGNS.flatMap((design) => ICON_COLOURS.map((colour) => iconId(design.id, colour.id)));
 
 if (args[0] === '--all') {
   const folder = args[1];
-  if (!folder) throw new Error('Name a folder to write the options to: node tools/make-icons.mjs --all <folder>');
+  if (!folder) throw new Error('Name a folder to write the icons to: node tools/make-icons.mjs --all <folder>');
   mkdirSync(folder, { recursive: true });
-  for (const [name, option] of Object.entries(OPTIONS)) {
-    writeFileSync(join(folder, `${option.no}-${name}.svg`), drawing(name), 'utf8');
-    console.log(`${option.no}-${name}.svg`);
-  }
+  for (const id of every) writeFileSync(join(folder, `${id}.svg`), drawing(id, { corner: 230 }), 'utf8');
+  console.log(`${every.length} drawings written to ${folder}`);
 } else {
-  const name = (args[0] || CHOSEN).toLowerCase();
-  if (!OPTIONS[name]) throw new Error(`There is no icon called "${name}". The options are: ${Object.keys(OPTIONS).join(', ')}.`);
-
   const { launch } = await import('../tests/ui/browser.mjs');
   const browser = await launch();
   try {
     mkdirSync(OUT, { recursive: true });
+    const write = async (file, size, id, options = {}) => {
+      const data = png(size, await pixelsOf(browser.page, drawing(id, { ...options, sized: true }), size));
+      writeFileSync(OUT + file, data);
+      return data.length;
+    };
+    // Every icon the owner can choose. iOS rounds the corners itself, so each fills the square.
+    let bytes = 0;
+    for (const id of every) bytes += await write(`app-${id}.png`, 180, id);
+    console.log(`icons/app-*.png  ${every.length} icons, 180 x 180, ${Math.round(bytes / 1024)} KB in all`);
+
+    // The standard set, in the icon the app starts with.
     const ROUND = 230; // of 1024, as the corners of a Home Screen icon
     const files = [
-      // iOS rounds the corners itself, so the Home Screen icon fills the square.
       ['apple-touch-icon.png', 180, {}],
       ['icon-192.png', 192, { corner: ROUND }],
       ['icon-512.png', 512, { corner: ROUND }],
@@ -235,11 +303,11 @@ if (args[0] === '--all') {
       ['icon-maskable-512.png', 512, { shrink: 0.88 }],
     ];
     for (const [file, size, options] of files) {
-      writeFileSync(OUT + file, png(size, await pixelsOf(browser.page, drawing(name, { ...options, sized: true }), size)));
+      await write(file, size, DEFAULT_ICON, options);
       console.log(`icons/${file}  ${size} x ${size}`);
     }
-    writeFileSync(`${OUT}icon.svg`, drawing(name, { corner: ROUND }), 'utf8');
-    console.log(`icons/icon.svg  (${name}, drawn by ${browser.engine})`);
+    writeFileSync(`${OUT}icon.svg`, drawing(DEFAULT_ICON, { corner: ROUND }), 'utf8');
+    console.log(`icons/icon.svg  (${DEFAULT_ICON}, drawn by ${browser.engine})`);
   } finally {
     await browser.close();
   }

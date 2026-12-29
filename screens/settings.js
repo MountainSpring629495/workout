@@ -2,10 +2,11 @@
 
 import { h, icon, toggle, numberField, openSheet, confirmSheet, noticeSheet, typedConfirmSheet, toast } from '../ui.js';
 import * as S from '../session.js';
-import { migrate, backupFileName } from '../model.js';
+import { migrate, backupFileName, dumbbellPreset } from '../model.js';
 import { fmtAgo, fmtDate, fmtWeight, localDateKey } from '../format.js';
 import { titleBar, navBar, section, group, row, note, chevron } from './parts.js';
 import { barsEditor, platesEditor, cableEditor, dumbbellEditor, daysEditor, easeInEditor } from './equipment.js';
+import { appearanceRows } from './appearance.js';
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -109,10 +110,12 @@ function fmtBytes(bytes) {
 function equipmentRows(app) {
   const s = app.doc.settings;
   const sizes = Object.values(s.platePairs).filter((pairs) => pairs > 0).length;
+  const preset = dumbbellPreset(s.dumbbells);
+  const dumbbells = preset ? preset.name.replace(/^Bowflex /, '') : s.dumbbells.length ? plural(s.dumbbells.length, 'weight') : 'None listed';
   return group(
     row({ title: 'Bars and Plates', value: `${fmtWeight(s.barWeight)} lb bar, ${plural(sizes, 'plate size')}`, action: 'equip-bars', onClick: () => app.go({ name: 'equipment', section: 'bars' }) }),
     row({ title: 'Cable Stack', value: `${fmtWeight(s.cable.step)} lb steps to ${fmtWeight(s.cable.max)} lb`, action: 'equip-cable', onClick: () => app.go({ name: 'equipment', section: 'cable' }) }),
-    row({ title: 'Dumbbells', value: s.dumbbells.length ? plural(s.dumbbells.length, 'weight') : 'None listed', action: 'equip-dumbbells', onClick: () => app.go({ name: 'equipment', section: 'dumbbells' }) }));
+    row({ title: 'Dumbbells', value: dumbbells, action: 'equip-dumbbells', onClick: () => app.go({ name: 'equipment', section: 'dumbbells' }) }));
 }
 
 function incrementRows(app) {
@@ -200,6 +203,7 @@ export function settingsScreen(app) {
     bar: navBar({ title: 'Settings', large: true }),
     body: [
       titleBar({ title: 'Settings' }),
+      section('Appearance', appearanceRows(app)),
       section('Equipment', equipmentRows(app)),
       section('Training Days', daysEditor(app)),
       section('Progression', easeInEditor(app), incrementRows(app)),

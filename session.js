@@ -417,11 +417,20 @@ export function allRecords(doc) {
   return out;
 }
 
-export function sessionSummary(doc, session) {
-  const planned = session.entries.reduce((n, e) => n + (e.prescribed.sets || 0), 0);
+/**
+ * A logged session in two figures, for a row of a list: the sets done and the
+ * minutes from start to finish. It reads the one session and nothing else, so
+ * a list of every workout costs no more than its length.
+ */
+export function sessionBrief(session) {
   const done = session.entries.reduce((n, e) => n + e.sets.length, 0);
   const span = Date.parse(session.finishedAt) - Date.parse(session.startedAt);
-  const minutes = Number.isFinite(span) ? Math.max(1, Math.round(span / 60000)) : 0;
+  return { done, minutes: Number.isFinite(span) ? Math.max(1, Math.round(span / 60000)) : 0 };
+}
+
+export function sessionSummary(doc, session) {
+  const planned = session.entries.reduce((n, e) => n + (e.prescribed.sets || 0), 0);
+  const { done, minutes } = sessionBrief(session);
   const volume = E.sessionVolume(session);
   const previous = E.previousSameDay(doc.sessions, session);
   const previousVolume = previous ? E.sessionVolume(previous) : null;

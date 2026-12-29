@@ -16,6 +16,23 @@ export function fmtNumber(n) {
   return Math.round(n).toLocaleString('en-US');
 }
 
+/** 0.118 -> "12%" */
+export function fmtPct(ratio) {
+  return `${Math.round(Math.abs(ratio) * 100)}%`;
+}
+
+/** A change with its sign: 10 -> "+10", -2.5 -> "−2.5", 0 -> "0". The minus is a real minus sign. */
+export function fmtSigned(n) {
+  const value = Math.round(Number(n) * 10) / 10;
+  if (value === 0) return '0';
+  return `${value > 0 ? '+' : '\u2212'}${Math.abs(value)}`;
+}
+
+/** 1 -> "1 session", 3 -> "3 sessions" */
+export function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
 /** 150 -> "2:30", 3725 -> "1:02:05" */
 export function fmtClock(seconds) {
   const s = Math.max(0, Math.round(seconds));

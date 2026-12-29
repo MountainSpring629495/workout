@@ -58,8 +58,7 @@ function showTip(root, { x, y, strong, text, flip = true }) {
  * Single-series line. Only the latest point is labelled.
  * points: [{ t (ms), value, valueText, detail }], oldest first.
  */
-export function lineChart({ points, width, describe }) {
-  const height = 196;
+export function lineChart({ points, width, describe, height = 196 }) {
   const m = { top: 16, right: 50, bottom: 28, left: 38 };
   const iw = width - m.left - m.right;
   const ih = height - m.top - m.bottom;
@@ -192,6 +191,138 @@ export function weekStrip({ weeks, width, target, describe }) {
     s('text', { class: 'axis-text', x: round1((weeks.length - 1) * pitch + size), y: height - 6, 'text-anchor': 'end' }, 'This week'));
 
   return h('div', { class: 'chart chart-strip' }, svg, h('div', { class: 'tip', role: 'status' }));
+}
+
+/**
+ * Upright bars in one colour from a base of zero, one for each even step of
+ * time. A step still in progress is drawn paler, so a short bar there does
+ * not read as a bad week.
+ * bars: [{ value, label, detail, part }], oldest first; `first` and `last` name the ends of the axis.
+ */
+export function columnChart({ bars, width, describe, first, last }) {
+  const height = 176;
+  const m = { top: 14, right: 6, bottom: 26, left: 34 };
+  const iw = width - m.left - m.right;
+  const ih = height - m.top - m.bottom;
+  const scale = niceScale(0, Math.max(1, ...bars.map((b) => b.value)), 3);
+  const pitch = iw / bars.length;
+  const bw = round1(Math.max(4, Math.min(24, pitch - 6)));
+  const xOf = (i) => m.left + i * pitch + (pitch - bw) / 2;
+  const yOf = (v) => m.top + ih - (v / scale.hi) * ih;
+  const base = m.top + ih;
+
+  // A bar with a flat foot on the base line and a rounded top.
+  const column = (x, value) => {
+    const top = round1(yOf(value));
+    const r = Math.min(4, bw / 2, (base - top) / 2);
+    return `M${round1(x)} ${base}V${round1(top + r)}a${r} ${r} 0 0 1 ${r} ${-r}h${round1(bw - 2 * r)}a${r} ${r} 0 0 1 ${r} ${r}V${base}z`;
+  };
+
+  // The bars are narrower than a finger, so the whole plot is one target: a tap picks the bar under it, a slide moves along.
+  const pick = (event) => {
+    const svg = event.currentTarget;
+    const box = svg.getBoundingClientRect();
+    const ratio = box.width / width;
+    const px = (event.clientX - box.left) / ratio;
+    const index = Math.max(0, Math.min(bars.length - 1, Math.floor((px - m.left) / pitch)));
+    svg.querySelectorAll('.col-bar, .col-stub').forEach((el) => el.classList.toggle('is-picked', Number(el.dataset.index) === index));
+    showTip(svg.parentNode, { x: (xOf(index) + bw / 2) * ratio, y: yOf(bars[index].value) * ratio, strong: bars[index].detail, text: bars[index].label });
+  };
+
+  const svg = s('svg', {
+    class: 'plot', viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', 'aria-label': describe,
+    onpointerdown: pick,
+    onpointermove: (event) => { if (event.pointerType !== 'mouse' || event.buttons) pick(event); },
+  },
+  s('rect', { class: 'hit', x: 0, y: 0, width, height }),
+  scale.ticks.map((tick) => [
+    s('line', { class: 'grid-line', x1: m.left, x2: m.left + iw, y1: round1(yOf(tick)), y2: round1(yOf(tick)) }),
+    s('text', { class: 'axis-text', x: m.left - 8, y: round1(yOf(tick)) + 4, 'text-anchor': 'end' }, String(tick)),
+  ]),
+  bars.map((bar, i) => (bar.value > 0
+    ? s('path', { class: `col-bar${bar.part ? ' is-part' : ''}`, d: column(xOf(i), bar.value), dataset: { index: i } })
+    // Nothing that week: a mark on the base line, so the week is still there to tap.
+    : s('rect', { class: 'col-stub', x: round1(xOf(i)), y: base - 2, width: bw, height: 2, rx: 1, dataset: { index: i } }))),
+  s('text', { class: 'axis-text', x: m.left, y: height - 8, 'text-anchor': 'start' }, first),
+  s('text', { class: 'axis-text', x: m.left + iw, y: height - 8, 'text-anchor': 'end' }, last));
+
+  return h('div', { class: 'chart chart-columns' }, svg, h('div', { class: 'tip', role: 'status' }));
+}
+
+/**
+ * One bar divided into the parts of a whole, with a gap between parts. Each
+ * part has its own colour class (mix-<key>), and the legend beside the chart
+ * names each with a mark as well as a colour.
+ * parts: [{ key, label, value, detail }]
+ */
+export function mixBar({ parts, width, describe }) {
+  const height = 44; // a touch target
+  const barH = 16;
+  const y = (height - barH) / 2;
+  const gap = 2;
+  const shown = parts.filter((p) => p.value > 0);
+  const total = shown.reduce((n, p) => n + p.value, 0) || 1;
+  const room = width - gap * Math.max(0, shown.length - 1);
+  // No part is drawn thinner than it can be seen or tapped at.
+  const least = 6;
+  const spare = room - least * shown.length;
+  let x = 0;
+  const boxes = shown.map((part) => {
+    const w = round1(least + (part.value / total) * spare);
+    const box = { part, x: round1(x), w };
+    x += w + gap;
+    return box;
+  });
+
+  // A part may be thinner than a finger, so the whole bar is one target. A touch on a thin part
+  // picks it. A touch beside one, within the width a finger needs, picks it too, the nearest
+  // first: otherwise the wide part next to it would take every touch meant for it.
+  const FINGER = 44;
+  const pick = (event) => {
+    const svg = event.currentTarget;
+    const frame = svg.getBoundingClientRect();
+    const ratio = frame.width / width;
+    const px = (event.clientX - frame.left) / ratio;
+    let hit = boxes.find((box) => px >= box.x && px <= box.x + box.w) || null;
+    if (!hit || hit.w >= FINGER) {
+      let nearest = Infinity;
+      for (const box of boxes) {
+        if (box.w >= FINGER) continue;
+        const gap = px < box.x ? box.x - px : px - (box.x + box.w);
+        if (gap <= (FINGER - box.w) / 2 && gap < nearest) { hit = box; nearest = gap; }
+      }
+    }
+    if (hit) showTip(svg.parentNode, { x: (hit.x + hit.w / 2) * ratio, y: y * ratio, strong: hit.part.detail, text: hit.part.label, flip: false });
+  };
+
+  const svg = s('svg', {
+    class: 'plot', viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', 'aria-label': describe,
+    onpointerdown: pick,
+    onpointermove: (event) => { if (event.pointerType !== 'mouse' || event.buttons) pick(event); },
+  },
+  s('rect', { class: 'hit', x: 0, y: 0, width, height }),
+  boxes.map((box) => s('rect', { class: `mix-seg mix-${box.part.key}`, x: box.x, y, width: box.w, height: barH, rx: 4 })));
+
+  return h('div', { class: 'chart chart-mix' }, svg, h('div', { class: 'tip', role: 'status' }));
+}
+
+/**
+ * The shape of a lift's recent sessions, small enough for a row of a list.
+ * It has no axes and takes no taps: the row's own words carry the figures,
+ * and the row opens the full chart.
+ */
+export function sparkline({ values, width = 64, height = 28 }) {
+  if (!values || !values.length) return null;
+  const pad = 4;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const xOf = (i) => (values.length === 1 ? width - pad : pad + (i / (values.length - 1)) * (width - 2 * pad));
+  const yOf = (v) => (max === min ? height / 2 : pad + (1 - (v - min) / (max - min)) * (height - 2 * pad));
+  const xy = values.map((v, i) => [round1(xOf(i)), round1(yOf(v))]);
+  const end = xy[xy.length - 1];
+  return s('svg', { class: 'spark', viewBox: `0 0 ${width} ${height}`, width, height, 'aria-hidden': 'true' },
+    xy.length > 1 ? s('path', { class: 'spark-line', d: `M${xy.map((p) => p.join(' ')).join('L')}` }) : null,
+    s('circle', { class: 'spark-dot', cx: end[0], cy: end[1], r: 3 }));
 }
 
 /** The table view every chart has. */

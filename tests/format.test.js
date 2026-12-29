@@ -5,7 +5,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  fmtWeight, lb, fmtNumber, fmtClock, fmtMinutes, localDateKey, dateFromKey, fmtAgo,
+  fmtWeight, lb, fmtNumber, fmtPct, fmtSigned, plural, fmtClock, fmtMinutes, localDateKey, dateFromKey, fmtAgo,
   setsText, breakdownText, outcomeText, recordText,
 } from '../format.js';
 
@@ -21,6 +21,30 @@ describe('numbers', () => {
   test('large numbers are grouped', () => {
     assert.equal(fmtNumber(11292.4), '11,292');
     assert.equal(fmtNumber(0), '0');
+  });
+});
+
+describe('changes and counts', () => {
+  test('a share is a whole percentage, without a sign', () => {
+    assert.equal(fmtPct(0.118), '12%');
+    assert.equal(fmtPct(-0.118), '12%');
+    assert.equal(fmtPct(0), '0%');
+    assert.equal(fmtPct(1), '100%');
+    assert.equal(fmtPct(0.004), '0%');
+  });
+
+  test('a change carries its sign, and the minus is a real minus sign', () => {
+    assert.equal(fmtSigned(10), '+10');
+    assert.equal(fmtSigned(2.54), '+2.5');
+    assert.equal(fmtSigned(-2.5), '\u22122.5');
+    assert.equal(fmtSigned(-0.04), '0');
+    assert.equal(fmtSigned(0), '0');
+  });
+
+  test('one of a thing, or several', () => {
+    assert.equal(plural(1, 'session'), '1 session');
+    assert.equal(plural(0, 'session'), '0 sessions');
+    assert.equal(plural(12, 'record'), '12 records');
   });
 });
 

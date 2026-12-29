@@ -37,6 +37,7 @@ function notices(app) {
     out.push(banner({
       key: 'n-install', tone: 'info', iconName: 'export', title: 'Add to Home Screen',
       text: 'In Safari, tap Share, then Add to Home Screen, and leave Open as Web App on. Opened from there it works offline and keeps your log.',
+      action: h('button', { class: 'btn btn-fill btn-small', type: 'button', dataset: { action: 'install' }, onclick: () => app.view((ui) => { ui.install = true; }) }, 'Choose an Icon'),
     }));
   }
   return out;

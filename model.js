@@ -3,10 +3,32 @@
  * No DOM and no storage, so it can be tested on its own.
  */
 
+import { DEFAULT_TINT, DEFAULT_ICON, isTint, isIcon } from './themes.js';
+
 export const SCHEMA_VERSION = 1;
 
 export const STANDARD_PLATES = [2.5, 5, 10, 15, 25, 35, 45];
 export const HORN_PLATE_SIZES = [2.5, 5];
+
+/**
+ * Dumbbell sets that can be filled in with one tap. Weights are per dumbbell,
+ * in pounds, as the maker lists them. The first is what a new set-up starts with.
+ */
+export const DUMBBELL_PRESETS = [
+  {
+    id: 'selecttech-552',
+    name: 'Bowflex SelectTech 552',
+    // 2.5 lb steps up to 25 lb, 5 lb steps from there, and one last 2.5 lb step: fifteen settings.
+    weights: [5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25, 30, 35, 40, 45, 50, 52.5],
+  },
+];
+
+/** The preset a list of dumbbell weights matches exactly, or null. */
+export function dumbbellPreset(list) {
+  if (!Array.isArray(list)) return null;
+  const sorted = [...list].sort((a, b) => a - b);
+  return DUMBBELL_PRESETS.find((preset) => preset.weights.length === sorted.length && preset.weights.every((w, i) => w === sorted[i])) || null;
+}
 
 export function defaultSettings() {
   return {
@@ -14,12 +36,13 @@ export function defaultSettings() {
     barWeight: 45,
     smithBarWeight: 48,
     platePairs: { 45: 1, 25: 1, 15: 1, 10: 1, 5: 1 },
-    dumbbells: [],
+    dumbbells: [...DUMBBELL_PRESETS[0].weights],
     cable: { step: 10, max: 220, hornPlates: [5] },
     increments: { standard: 5, heavyLower: 10, heavyLowerFrom: 150 },
     trainingDays: [1, 2, 4, 5],
     easeIn: true,
     timerSound: true,
+    appearance: { tint: DEFAULT_TINT, icon: DEFAULT_ICON },
   };
 }
 
@@ -57,6 +80,15 @@ function normalise(doc) {
     ...s,
     cable: { ...base.settings.cable, ...(isObject(s.cable) ? s.cable : {}) },
     increments: { ...base.settings.increments, ...(isObject(s.increments) ? s.increments : {}) },
+  };
+  // A document from before there was anything to choose has no dumbbell list of its own to lose:
+  // only a missing list takes the default, never an empty one.
+  if (!Array.isArray(s.dumbbells) && isObject(doc.settings)) d.settings.dumbbells = [];
+  // A theme or an icon this version does not know (from a newer one, say) falls back to the usual.
+  const look = isObject(s.appearance) ? s.appearance : {};
+  d.settings.appearance = {
+    tint: isTint(look.tint) ? look.tint : DEFAULT_TINT,
+    icon: isIcon(look.icon) ? look.icon : DEFAULT_ICON,
   };
   d.setupComplete = doc.setupComplete === undefined ? true : Boolean(doc.setupComplete);
   return d;

@@ -7,8 +7,9 @@
  * The app is served the way GitHub Pages serves a project site (under a
  * sub-path, with its real service worker) and driven at 402 by 874, device
  * scale 3, with touch input. The run covers first-run setup, a full workout,
- * the summary, the dashboard, resume after a reload, backup export and import,
- * working with the server gone, and the update prompt. It fails on any request
+ * the summary, the dashboard and its lists, themes and the choice of icon,
+ * resume after a reload, backup export and import, working with the server
+ * gone, and the update prompt. It fails on any request
  * that leaves the app's own address and on any error the page reports.
  *
  * What the screens show is checked against the same engine and session code
@@ -28,8 +29,9 @@ import { PHONE } from './phone-page.mjs';
 import { startServer } from '../../tools/serve.mjs';
 import { defaultDoc, SCHEMA_VERSION } from '../../model.js';
 import * as S from '../../session.js';
+import * as A from '../../analytics.js';
 import { DAYS, EXERCISES, GROUPS } from '../../program.js';
-import { fmtMinutes, fmtWeight, outcomeText, WEEKDAYS_LONG } from '../../format.js';
+import { fmtMinutes, fmtNumber, fmtWeight, outcomeText, localDateKey, WEEKDAYS_LONG } from '../../format.js';
 import { APP_VERSION } from '../../version.js';
 
 // The same steps run on either engine; only the driver differs.
@@ -105,6 +107,18 @@ const tab = async (id) => {
   await waitKey(id);
 };
 
+/** Switch the Progress tab to one of its four views. */
+const progressView = async (id) => {
+  await page.tap(`[data-seg=view] [data-value=${id}]`);
+  await page.waitFor((v) => Boolean(document.querySelector(`.view-${v}`)), id, { timeout: 5000, what: `the ${id} view of Progress` });
+};
+
+/** Choose one of a named row of choices, and wait until it is the one that is on. */
+const choose = async (name, value) => {
+  await page.tap(`[data-seg=${name}] [data-value="${value}"]`);
+  await page.waitFor((seg, v) => document.querySelector(`[data-seg=${seg}] .segment.is-on`)?.dataset.value === v, name, value, { timeout: 5000, what: `${name} to be ${value}` });
+};
+
 const toastText = (text) => page.waitFor((t) => [...document.querySelectorAll('.toast')].some((el) => el.textContent === t), text, { timeout: 5000, what: `the "${text}" message` });
 
 /** Wait for a sheet to open, and return its name. */
@@ -117,9 +131,15 @@ const rowValue = (title) => page.evaluate((t) => {
   return row ? (row.querySelector('.row-value')?.textContent ?? '') : null;
 }, title);
 
-/** Wait for the screen to stop moving. The rest bar is left out: it moves for as long as the rest lasts. */
+/**
+ * Wait for the screen to stop moving. The rest bar is left out: it moves for as long as the rest lasts.
+ *
+ * An animation that has finished is waited for as well, until the browser has let go of it. A browser
+ * with no window draws only now and then, and between two draws a screen that has finished sliding in
+ * is still measured where its last drawn frame left it, a pixel short of its place.
+ */
 const still = () => page.waitFor(
-  () => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity || a.effect?.target?.classList?.contains('rest-fill')),
+  () => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.effect?.target?.classList?.contains('rest-fill')),
   { timeout: 5000, what: 'the screen to stop moving' },
 );
 
@@ -303,7 +323,20 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     );
     assert.equal(await page.text('.welcome-title'), 'Your Training Log');
     assert.equal(await page.evaluate(() => document.title), 'Workout');
+    // Green, and the green barbell, until something else is chosen.
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.tint), 'green');
+    assert.equal(await page.evaluate(() => document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href')), 'icons/app-barbell-green.png');
     await audit('welcome');
+
+    // In a browser, the first screen says to add the app to the Home Screen first, and shows how.
+    assert.equal(await page.text('.welcome .banner-title'), 'Add to Home Screen First');
+    await page.tap('.welcome [data-action=install]');
+    await waitKey('install');
+    assert.equal(await page.text('.install-title'), 'Add to Home Screen');
+    assert.equal(await page.count('.howto-step'), 3);
+    await audit('install-from-welcome');
+    await page.tap('[data-action=install-done]');
+    await waitKey('setup-welcome');
   });
 
   step('first-run setup: equipment, cable stack, dumbbells, the week', async () => {
@@ -335,7 +368,17 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await title('Cable Stack');
     await page.tap('[data-action=setup-next]');
 
+    // Filled in for a pair of Bowflex SelectTech 552: fifteen settings, 5 to 52.5 lb.
     await title('Dumbbells');
+    assert.match(await page.text('.setup-head .lead'), /^Filled in for a pair of Bowflex SelectTech 552 dumbbells\./);
+    assert.equal(await page.text('.preset-name'), 'Bowflex SelectTech 552');
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('.chip.is-removable')].map((el) => el.textContent)),
+      defaultDoc().settings.dumbbells.map((w) => `${fmtWeight(w)} lb`),
+    );
+    assert.equal(await page.count('.chip.is-removable'), 15);
+    assert.ok((await notes()).includes('The 15 settings of a pair of Bowflex SelectTech 552 dumbbells, 5 to 52.5 lb each.'));
+    assert.equal(await page.count('[data-action=use-preset]'), 0, 'the preset is not offered while it is the list');
     await audit('setup-dumbbells');
     await page.tap('[data-action=setup-next]');
 
@@ -556,16 +599,27 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
   });
 
   step('swap: dumbbell alternates wait for dumbbells, a started exercise stays, and a swap is kept', async () => {
-    // Cable Curl's alternate needs dumbbells, and none are listed.
+    // Cable Curl's alternate is a dumbbell exercise. With the dumbbells that come filled in, it can be used.
     await openExercise(5);
     await page.tap('.ex.is-open [data-action=swap]');
     assert.equal(await sheetOpen(), 'Swap Exercise');
     assert.equal(await page.text('.sheet .swap-name'), EXERCISES['db-curl'].name);
+    assert.match(await page.text('.sheet .sheet-text'), /^It keeps its own weights and progress\./);
+    assert.equal(await page.evaluate(() => document.querySelector('.sheet [data-action=confirm]').disabled), false);
+    await page.tap('.sheet .btn-quiet');
+    await sheetsGone();
+
+    // With no dumbbells listed, it has to wait.
+    const dumbbells = (list) => page.evaluate((weights) => { window.__app.update((doc) => { doc.settings.dumbbells = weights; }); }, list);
+    await dumbbells([]);
+    await page.tap('.ex.is-open [data-action=swap]');
+    await sheetOpen();
     assert.equal(await page.text('.sheet .sheet-text'), 'List your dumbbell weights in Settings to use this exercise.');
     assert.equal(await page.evaluate(() => document.querySelector('.sheet [data-action=confirm]').disabled), true);
     await audit('workout-swap-sheet');
     await page.tap('.sheet .btn-quiet');
     await sheetsGone();
+    await dumbbells(defaultDoc().settings.dumbbells);
 
     // Bench Press already has sets ticked.
     await openExercise(0);
@@ -636,13 +690,49 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await shot('today-done');
   });
 
-  step('dashboard: stat, trend, weekly sets, consistency, records, history; each chart has a tooltip and a table', async () => {
+  step('dashboard after one workout: the week, each lift, the training load and the records; every chart has a tooltip and a table', async () => {
     await tab('progress');
     const doc = await stored();
+    const todayKey = localDateKey(Date.now());
     assert.equal(await page.text('.eyebrow'), '1 workout logged');
-    assert.equal(await page.text('.stat-num'), '1');
 
-    // Trend: one point so far, labelled with its value.
+    /* Overview: this week, consistency, the workout just done. */
+    assert.equal(await page.text('.stat-num'), '1');
+    const kpis = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.kpi')].map((el) => [el.querySelector('.kpi-label').textContent, el.querySelector('.kpi-value').textContent])));
+    assert.equal(kpis.Sets, '12');
+    assert.match(kpis.Time, /^\d+ min$/);
+    assert.equal(kpis.Records, '0');
+    // One workout is not enough to say anything worth a highlight.
+    assert.deepEqual(A.highlights(doc, todayKey, S.allRecords(doc)), []);
+    assert.equal(await page.count('[data-highlight]'), 0);
+
+    // Consistency: twelve weeks, this week last.
+    const week = S.weekOverview(doc, Date.now());
+    assert.equal(week.weeks.length, 12);
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-weeks"] rect.wk')].map((el) => el.getAttribute('class').match(/wk-\d/)[0])),
+      week.weeks.map((w) => `wk-${Math.min(w.count, 4)}`),
+    );
+    await page.tapAt('[data-key="chart-weeks"] svg.plot', 0.98, 0.3);
+    await page.waitFor(() => document.querySelector('[data-key="chart-weeks"] .chart.has-tip'));
+    assert.equal(await page.text('[data-key="chart-weeks"] .tip'), '1 session\nThis week');
+    await shot('progress-week-tip');
+    // With no whole week behind it yet, there is no average to show.
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-weeks"] .stat-item')].map((el) => `${el.querySelector('.stat-item-label').textContent}: ${el.querySelector('.stat-item-value').textContent}`)),
+      ['Streak: 0 weeks', 'Longest: 0 weeks', 'A Week: \u2013', 'Kept: \u2013'],
+    );
+    await page.tap('[data-key="chart-weeks"] [data-action=table]');
+    await page.waitFor(() => document.querySelectorAll('[data-key="chart-weeks"] table.data tbody tr').length === 12);
+    await audit('progress-tables');
+    await page.tap('[data-key="chart-weeks"] [data-action=table]');
+    await page.waitFor(() => document.querySelector('[data-key="chart-weeks"] svg.plot'));
+    assert.equal(await page.count('[data-action=open-session]'), 1);
+    assert.equal(await page.count('[data-action=all-workouts]'), 0);
+    await audit('progress');
+
+    /* Lifts: one lift as a line, and every lift in a list. */
+    await progressView('lifts');
     const trend = S.trendSeries(doc, 'bench-press', 'e1rm');
     assert.equal(await page.text('[data-key="chart-trend"] .card-sub'), 'Best estimated 1RM, lb, by session');
     assert.equal(await page.text('[data-key="chart-trend"] .end-label'), fmtWeight(Math.round(trend[0].value)));
@@ -650,21 +740,66 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .chart.has-tip'));
     assert.match(await page.text('[data-key="chart-trend"] .tip'), /^\d+(\.\d)? lb\n.+65 lb \u00d7 10, 12$/);
     await shot('progress-trend-tip');
-    await page.tap('[data-key="chart-trend"] .segment:not(.is-on)');
+    await choose('measure', 'top');
     await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .card-sub').textContent === 'Top-set weight, lb, by session');
     assert.equal(await page.text('[data-key="chart-trend"] .end-label'), '65');
+    // Volume: weight x reps over the sets of this lift, 65 x 10 and 65 x 12.
+    await choose('measure', 'volume');
+    await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .card-sub').textContent === 'Volume (weight \u00d7 reps), lb, by session');
+    assert.equal(await page.text('[data-key="chart-trend"] .end-label'), fmtNumber(65 * 10 + 65 * 12));
     await page.tap('[data-key="chart-trend"] [data-action=table]');
     await page.waitFor(() => document.querySelector('[data-key="chart-trend"] table.data'));
     assert.equal(await page.count('[data-key="chart-trend"] table.data tbody tr'), 1);
     await page.tap('[data-key="chart-trend"] [data-action=table]');
     await page.waitFor(() => document.querySelector('[data-key="chart-trend"] svg.plot'));
+    await choose('measure', 'e1rm');
+    // A shorter period still takes in today's workout.
+    await choose('range', '4w');
+    assert.equal(await page.text('[data-key="chart-trend"] .end-label'), fmtWeight(Math.round(trend[0].value)));
+    await choose('range', '12w');
     // A bodyweight exercise is charted by reps, with no choice of measure.
     await page.evaluate(() => { const select = document.querySelector('[data-key="chart-trend"] select'); select.value = 'pull-up'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .card-sub').textContent === 'Most reps in a set, by session');
-    assert.equal(await page.count('[data-key="chart-trend"] .segment'), 0);
+    assert.equal(await page.count('[data-key="chart-trend"] [data-seg=measure]'), 0);
+
+    // Every lift done, in program order, each new.
+    const logged = S.loggedExercises(doc);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.row.lift')].map((el) => `${el.dataset.exercise}: ${el.dataset.status}`)), logged.map((id) => `${id}: new`));
+    assert.equal(await page.text('.row.lift .row-sub'), 'One session so far');
+    assert.equal(await page.text('.row.lift .lift-value'), `${Math.round(trend[0].value)} lb`);
+    assert.equal(await page.count('.row.lift .delta'), 0, 'one session has nothing to be compared with');
+    await audit('progress-lifts');
+
+    // A lift's own screen.
+    await page.tap('.row.lift[data-exercise="bench-press"]');
+    await waitKey('lift-bench-press');
+    assert.equal(await page.text('.detail-title'), 'Barbell Bench Press');
+    assert.equal(await page.text('.detail-next'), outcomeText(doc.sessions[0].entries[0], EXERCISES['bench-press']));
+    const liftTiles = await page.evaluate(() => [...document.querySelectorAll('.tile')].map((el) => `${el.querySelector('.tile-label').textContent}: ${el.querySelector('.tile-value').textContent}`));
+    assert.deepEqual(liftTiles, [`Est. 1RM: ${Math.round(trend[0].value)} lb`, `Best: ${Math.round(trend[0].value)} lb`, '12 Weeks: \u2013']);
+    assert.equal(await page.text('[data-key="chart-lift"] .end-label'), fmtWeight(Math.round(trend[0].value)));
+    const bests = await page.evaluate(() => [...document.querySelectorAll('.section .group')][0].querySelectorAll('.row').length);
+    assert.equal(bests, 4);
+    assert.equal(await page.count('[data-action=open-session]'), 1);
+    assert.equal(await page.count('.tabbar'), 1);
+    await audit('lift');
+    await page.tap('[data-action=back]');
+    await waitKey('progress');
+
+    /* Training: volume like for like, results, sets by muscle group, the weeks. */
+    await progressView('training');
+    const volume = A.dayVolumeSeries(doc, 'upper-a');
+    assert.equal(await page.text('[data-key="chart-volume"] .end-label'), fmtNumber(volume[0].volume));
+    await page.tapAt('[data-key="chart-volume"] svg.plot', 0.5, 0.5);
+    await page.waitFor(() => document.querySelector('[data-key="chart-volume"] .chart.has-tip'));
+    assert.match(await page.text('[data-key="chart-volume"] .tip'), /^[\d,]+ lb\n.+ \u00b7 12 sets \u00b7 \d+ min$/);
+    await choose('day', 'lower-a');
+    assert.equal(await page.text('[data-key="chart-volume"] .empty-note'), 'No Lower A logged yet.');
+    await choose('day', 'upper-a');
+    // A first session of every exercise: nothing has had the chance to step up or to miss.
+    assert.equal(await page.text('[data-key="chart-outcomes"] .empty-note'), 'Results appear from the second time you do an exercise.');
 
     // Weekly sets by muscle group, against the plan in the brief.
-    const week = S.weekOverview(doc, Date.now());
     const sets = S.weeklyGroupSets(doc, week.weekStart);
     assert.deepEqual(sets.planned, { Chest: 6, Back: 12, Shoulders: 7, Arms: 8, Quads: 8, 'Hamstrings and glutes': 9, Calves: 6, Core: 6 });
     assert.deepEqual(
@@ -679,25 +814,30 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await page.tap('[data-key="chart-groups"] [data-action=table]');
     await page.waitFor(() => document.querySelector('[data-key="chart-groups"] svg.plot'));
 
-    // Consistency: twelve weeks, this week last.
-    assert.equal(week.weeks.length, 12);
-    assert.deepEqual(
-      await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-weeks"] rect.wk')].map((el) => el.getAttribute('class').match(/wk-\d/)[0])),
-      week.weeks.map((w) => `wk-${Math.min(w.count, 4)}`),
-    );
-    await page.tapAt('[data-key="chart-weeks"] svg.plot', 0.98, 0.3);
-    await page.waitFor(() => document.querySelector('[data-key="chart-weeks"] .chart.has-tip'));
-    assert.equal(await page.text('[data-key="chart-weeks"] .tip'), '1 session\nThis week');
-    await shot('progress-week-tip');
-    await page.tap('[data-key="chart-weeks"] [data-action=table]');
-    await page.waitFor(() => document.querySelectorAll('[data-key="chart-weeks"] table.data tbody tr').length === 12);
-    await audit('progress-tables');
-    await page.tap('[data-key="chart-weeks"] [data-action=table]');
-    await page.waitFor(() => document.querySelector('[data-key="chart-weeks"] svg.plot'));
-    await audit('progress');
+    // The weeks as bars: one so far, drawn paler because the week is not over.
+    assert.equal(await page.count('[data-key="chart-load"] .col-bar'), 1);
+    assert.equal(await page.count('[data-key="chart-load"] .col-bar.is-part'), 1);
+    assert.equal(await page.count('[data-key="chart-load"] .col-stub'), 11);
+    await page.tapAt('[data-key="chart-load"] svg.plot', 0.97, 0.5);
+    await page.waitFor(() => document.querySelector('[data-key="chart-load"] .chart.has-tip'));
+    assert.equal(await page.text('[data-key="chart-load"] .tip'), '12 sets\nThis week so far');
+    await choose('load', 'minutes');
+    assert.equal(await page.text('[data-key="chart-load"] .card-sub'), 'Minutes trained per week, last 12 weeks');
+    await page.tap('[data-key="chart-load"] [data-action=table]');
+    await page.waitFor(() => document.querySelectorAll('[data-key="chart-load"] table.data tbody tr').length === 12);
+    await page.tap('[data-key="chart-load"] [data-action=table]');
+    await page.waitFor(() => document.querySelector('[data-key="chart-load"] svg.plot'));
+    await choose('load', 'sets');
+    await audit('progress-training');
 
-    // A first session sets no records. The history list opens the workout again.
+    /* Records: a first session sets none. */
+    await progressView('records');
     assert.equal(await page.count('.row-lead.is-star'), 0);
+    assert.match(await page.text('.view-records .empty-note'), /^Records appear from the second time you do an exercise/);
+    await audit('progress-records-none');
+
+    // The list of workouts opens the workout again.
+    await progressView('overview');
     await page.tap('[data-action=open-session]');
     await waitKey('summary-');
     assert.equal(await page.text('.hero-title'), 'Upper A');
@@ -756,14 +896,22 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await page.tap('[data-action=back]');
     await waitKey('settings');
 
+    // Dumbbells: the set that came filled in, then a list of one's own, then the set again in one tap.
+    assert.equal(await rowValue('Dumbbells'), 'SelectTech 552');
     await page.tap('[data-action=equip-dumbbells]');
     await waitKey('equipment-dumbbells');
+    assert.equal(await page.count('.chip.is-removable'), 15);
+    await audit('equipment-dumbbells-preset');
+    await page.tap('[data-action=clear-dumbbells]');
+    await page.waitFor(() => document.querySelectorAll('.chip.is-removable').length === 0);
+    assert.equal(await page.text('[data-action=use-preset]'), 'Use SelectTech 552');
     await page.tap('input[data-field=from]');
     await page.type('10');
     await page.tap('input[data-field=to]');
     await page.type('30');
     await page.tap('[data-action=add-dumbbells]');
     await page.waitFor(() => document.querySelectorAll('.chip.is-removable').length === 5);
+    assert.equal(await page.count('.preset-name'), 0);
     await audit('equipment-dumbbells');
     await page.tap('[data-action=back]');
     await waitKey('settings');
@@ -794,11 +942,131 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await waitKey('settings');
     await page.tap('[data-action=equip-dumbbells]');
     await waitKey('equipment-dumbbells');
-    await page.tap('[data-action=clear-dumbbells]');
-    await page.waitFor(() => document.querySelectorAll('.chip.is-removable').length === 0);
+    await page.tap('[data-action=use-preset]');
+    await page.waitFor(() => document.querySelectorAll('.chip.is-removable').length === 15);
+    assert.equal(await page.text('.preset-name'), 'Bowflex SelectTech 552');
     await page.tap('[data-action=back]');
     await waitKey('settings');
+    assert.equal(await rowValue('Dumbbells'), 'SelectTech 552');
     await typeInto('input[aria-label="Standard increase in pounds"]', '5');
+    assert.deepEqual((await stored()).settings, defaultDoc().settings);
+  });
+
+  step('appearance: a theme recolours the app at once, and an icon is offered to the Home Screen with the way to get it there', async () => {
+    const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+    const touchIcon = () => page.evaluate(() => document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href'));
+    const look = async () => (await stored()).settings.appearance;
+    assert.equal(await rowValue('Theme'), 'Green');
+    assert.equal(await rowValue('App Icon'), 'Barbell, Green');
+    assert.equal(await accent(), '#0A7A50');
+
+    /* The theme. */
+    await page.tap('[data-action=theme]');
+    await waitKey('theme');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tint')].map((el) => el.getAttribute('aria-label'))), ['Green', 'Teal', 'Blue', 'Indigo', 'Purple', 'Pink', 'Red', 'Orange', 'Gold', 'Graphite']);
+    assert.equal(await page.evaluate(() => document.querySelector('.tint.is-on').dataset.tint), 'green');
+    await audit('theme');
+    await page.tap('.tint[data-tint=blue]');
+    await page.waitFor(() => document.documentElement.dataset.tint === 'blue');
+    assert.equal(await accent(), '#0B62D6');
+    // Not only a value in the styles: what is selected really is drawn in it.
+    await page.waitFor(() => getComputedStyle(document.querySelector('.tab.is-on')).color === 'rgb(11, 98, 214)', { timeout: 4000, what: 'the open tab to be drawn in blue' });
+    assert.equal(await page.evaluate(() => document.querySelector('.tint.is-on').dataset.tint), 'blue');
+    assert.deepEqual(await look(), { tint: 'blue', icon: 'barbell-green' });
+    await shot('theme-blue');
+    // The theme has its own colour for a dark page, and light and dark still come from the phone.
+    await page.media({ reduce: false, scheme: 'dark' });
+    assert.equal(await accent(), '#5CA8FF');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(0, 0, 0)');
+    await shot('theme-blue-dark');
+    await page.media({ reduce: false, scheme: 'light' });
+    // It is still blue after the app is closed and opened again.
+    await page.reload();
+    await waitKey('today');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.tint), 'blue');
+    await audit('today-blue');
+    await tab('settings');
+    assert.equal(await rowValue('Theme'), 'Blue');
+
+    /* The icon. */
+    await page.tap('[data-action=app-icon]');
+    await waitKey('appicon');
+    assert.equal(await touchIcon(), 'icons/app-barbell-green.png');
+    assert.equal(await page.count('.design'), 4);
+    assert.equal(await page.count('.tint'), 12);
+    await page.tap('[data-design=dumbbell]');
+    await page.waitFor(() => document.querySelector('.home-icon').dataset.icon === 'dumbbell-green');
+    await page.tap('[data-colour=orange]');
+    await page.waitFor(() => document.querySelector('.home-icon').dataset.icon === 'dumbbell-orange');
+    // The page now names that picture for the Home Screen, and the picture is there to be had.
+    assert.equal(await touchIcon(), 'icons/app-dumbbell-orange.png');
+    assert.deepEqual(await page.evaluate(async () => { const img = document.querySelector('.home-icon img'); await img.decode(); return [img.getAttribute('src'), img.naturalWidth, img.naturalHeight]; }), ['icons/app-dumbbell-orange.png', 180, 180]);
+    // Every design is shown in the colour chosen.
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.design img')].map((el) => el.getAttribute('src'))), ['barbell', 'dumbbell', 'plate', 'bars'].map((d) => `icons/app-${d}-orange.png`));
+    assert.deepEqual(await look(), { tint: 'blue', icon: 'dumbbell-orange' });
+    // In a browser, getting it onto the Home Screen is three steps.
+    assert.equal(await page.count('.howto-step'), 3);
+    await audit('app-icon');
+
+    // From the Home Screen it is a move: a backup, the link, the new icon, the restore, and the old icon removed.
+    await page.evaluate(() => { window.__app.standalone = true; window.__app.render(); });
+    await page.waitFor(() => document.querySelectorAll('.howto-step').length === 5);
+    assert.ok((await page.text('#screen')).includes('iOS gives an app its icon at the moment it is added to the Home Screen'));
+    await page.evaluate(() => {
+      window.__copied = null;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { window.__copied = text; } } });
+    });
+    await page.tap('[data-action=icon-link]');
+    assert.equal(await page.waitFor(() => window.__copied, { timeout: 4000, what: 'the link to be copied' }), `${appUrl}?icon=dumbbell-orange`);
+    await toastText('Link copied');
+    await audit('app-icon-home-screen');
+    // Where the phone will not copy for the app, the link is shown to be copied by hand.
+    await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('not allowed'); } } }); });
+    await page.tap('[data-action=icon-link]');
+    assert.equal(await sheetOpen(), 'Copy This Link');
+    assert.equal(await page.text('.sheet .linkbox'), `${appUrl}?icon=dumbbell-orange`);
+    await audit('app-icon-link-sheet');
+    await page.tap('.sheet [data-action=cancel]');
+    await sheetsGone();
+
+    // That link, opened in a browser, starts on how to add the app, with the icon it names.
+    await page.goto(`${appUrl}?icon=plate-indigo`);
+    await waitKey('install');
+    assert.equal(await touchIcon(), 'icons/app-plate-indigo.png');
+    assert.equal(await page.evaluate(() => document.querySelector('.home-icon').dataset.icon), 'plate-indigo');
+    assert.deepEqual(await look(), { tint: 'blue', icon: 'plate-indigo' });
+    assert.equal(await page.count('.tabbar'), 0);
+    await audit('install');
+    await page.tap('[data-action=install-done]');
+    await waitKey('today');
+    // On Today, a browser is still told about the Home Screen, with the way back to that screen.
+    assert.equal(await page.text('.banner [data-action=install]'), 'Choose an Icon');
+    // A link that names no icon changes nothing and opens the app as usual.
+    await page.goto(`${appUrl}?icon=kettlebell-mauve`);
+    await waitKey('today');
+    assert.equal(await touchIcon(), 'icons/app-plate-indigo.png');
+    assert.deepEqual(await look(), { tint: 'blue', icon: 'plate-indigo' });
+
+    // Back to the green barbell.
+    await page.goto(appUrl);
+    await waitKey('today');
+    await tab('settings');
+    await page.tap('[data-action=theme]');
+    await waitKey('theme');
+    await page.tap('.tint[data-tint=green]');
+    await page.waitFor(() => document.documentElement.dataset.tint === 'green');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    await page.tap('[data-action=app-icon]');
+    await waitKey('appicon');
+    await page.tap('[data-design=barbell]');
+    await page.waitFor(() => document.querySelector('.home-icon').dataset.icon === 'barbell-indigo');
+    await page.tap('[data-colour=green]');
+    await page.waitFor(() => document.querySelector('.home-icon').dataset.icon === 'barbell-green');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    assert.equal(await accent(), '#0A7A50');
+    assert.equal(await touchIcon(), 'icons/app-barbell-green.png');
     assert.deepEqual((await stored()).settings, defaultDoc().settings);
   });
 
@@ -915,45 +1183,58 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     assert.equal(await rowValue('Log'), `${history.sessions.length} workouts`);
   });
 
-  step('dashboard with weeks of history: the trend line, the streak, records and comparisons', async () => {
+  step('dashboard with weeks of history: highlights, the lifts, the training load, records and comparisons', async () => {
     await tab('progress');
-    const week = S.weekOverview(history, Date.now());
+    await progressView('overview');
+    const now = Date.now();
+    const todayKey = localDateKey(now);
+    const week = S.weekOverview(history, now);
+    const records = S.allRecords(history);
+    const weeksText = (n) => (n === 1 ? '1 week' : `${n} weeks`);
     assert.equal(await page.text('.eyebrow'), `${history.sessions.length} workouts logged`);
     assert.equal(await page.text('.stat-num'), String(week.thisWeek));
     assert.ok((await page.text('.stat-sub')).includes(week.streak === 0 ? 'No streak yet' : `${week.streak}-week streak`));
+    const sofar = A.thisWeek(history, todayKey, records);
+    const kpis = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.kpi')].map((el) => [el.querySelector('.kpi-label').textContent, el.querySelector('.kpi-value').textContent])));
+    assert.equal(kpis.Sets, String(sofar.sets));
+    assert.equal(kpis.Records, String(sofar.records));
 
-    const logged = S.loggedExercises(history);
-    const trend = S.trendSeries(history, logged[0], 'e1rm');
-    assert.ok(trend.length > 2);
-    assert.equal(await page.evaluate(() => document.querySelector('[data-key="chart-trend"] .series-line').getAttribute('d').split('L').length), trend.length);
-    assert.equal(await page.text('[data-key="chart-trend"] .end-label'), fmtWeight(Math.round(trend[trend.length - 1].value)));
-    assert.equal(await page.count('[data-key="chart-trend"] select option'), logged.length);
-    // A tap further along the line moves the tooltip to another session.
-    await page.tapAt('[data-key="chart-trend"] svg.plot', 0.12, 0.5);
-    await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .chart.has-tip'));
-    const firstTip = await page.text('[data-key="chart-trend"] .tip');
-    await page.tapAt('[data-key="chart-trend"] svg.plot', 0.85, 0.5);
-    await page.waitFor((was) => document.querySelector('[data-key="chart-trend"] .tip').innerText !== was, firstTip);
-    await shot('progress-history-trend');
+    // Highlights: the facts the analytics give, in that order, in words.
+    const highlights = A.highlights(history, todayKey, records);
+    assert.ok(highlights.length >= 2, 'weeks of training give something to point out');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-highlight]')].map((el) => el.dataset.highlight)), highlights.map((item) => item.kind));
+    const habit = highlights.find((item) => item.kind === 'habit');
+    assert.equal(await page.text('[data-highlight=habit] .row-title'), `${habit.kept} of ${habit.planned} planned sessions done`);
+    const recent = highlights.find((item) => item.kind === 'records');
+    if (recent) assert.equal(await page.text('[data-highlight=records] .row-title'), `${recent.count} ${recent.count === 1 ? 'record' : 'records'} in the last 30 days`);
+    // A highlight about a lift opens that lift.
+    const about = highlights.find((item) => item.exerciseId);
+    if (about) {
+      assert.ok((await page.text(`[data-highlight=${about.kind}] .row-title`)).startsWith(EXERCISES[about.exerciseId].name));
+      await page.tap(`[data-highlight=${about.kind}]`);
+      await waitKey(`lift-${about.exerciseId}`);
+      assert.equal(await page.text('.detail-title'), EXERCISES[about.exerciseId].name);
+      await page.tap('[data-action=back]');
+      await waitKey('progress');
+    }
 
-    // Another exercise, by its picker.
-    const other = logged.find((id) => EXERCISES[id].load === 'bodyweight') || logged[1];
-    await page.evaluate((id) => { const select = document.querySelector('[data-key="chart-trend"] select'); select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); }, other);
-    const otherTrend = S.trendSeries(history, other, 'e1rm');
-    await page.waitFor((n) => document.querySelector('[data-key="chart-trend"] .series-line')?.getAttribute('d').split('L').length === n, otherTrend.length);
-
+    // Consistency, with the habit in figures.
     assert.deepEqual(
       await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-weeks"] rect.wk')].map((el) => el.getAttribute('class').match(/wk-\d/)[0])),
       week.weeks.map((w) => `wk-${Math.min(w.count, 4)}`),
     );
     const met = week.weeks.filter((w) => w.count >= 4).length;
     assert.equal(await page.text('[data-key="chart-weeks"] .card-sub'), `Last 12 weeks \u00b7 ${met} with all 4 sessions`);
+    const steady = A.consistency(history, todayKey);
+    assert.ok(steady.weeks >= 6);
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-weeks"] .stat-item')].map((el) => `${el.querySelector('.stat-item-label').textContent}: ${el.querySelector('.stat-item-value').textContent}`)),
+      [`Streak: ${weeksText(steady.streak)}`, `Longest: ${weeksText(steady.longest)}`, `A Week: ${Math.round(steady.perWeek * 10) / 10}`, `Kept: ${Math.round((steady.kept / steady.planned) * 100)}%`],
+    );
 
-    const records = S.allRecords(history);
-    assert.ok(records.length > 0);
-    assert.equal(await page.count('.row-lead.is-star'), Math.min(30, records.length));
-    assert.equal(await page.evaluate(() => document.querySelector('.row-lead.is-star').closest('.row').querySelector('.row-title').textContent), EXERCISES[records[records.length - 1].exerciseId].name);
-    assert.equal(await page.count('[data-action=open-session]'), 12);
+    // The five latest workouts, and the rest behind one row.
+    assert.equal(await page.count('[data-action=open-session]'), 5);
+    assert.equal(await page.text('[data-action=all-workouts] .row-title'), `All ${history.sessions.length} Workouts`);
     await audit('progress-history');
 
     // The title is large, in the page. Once it has scrolled away the bar shows it small; back at the top it goes again.
@@ -972,16 +1253,154 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await shot('progress-scrolled');
     await page.evaluate(() => { document.getElementById('screen').scrollTop = 0; });
 
-    // The latest workout, compared with the one before it of the same day.
+    // Every workout, by month, and the latest of them compared with the one before it of the same day.
+    await page.tap('[data-action=all-workouts]');
+    await waitKey('history');
+    assert.equal(await page.count('[data-action=open-session]'), history.sessions.length);
+    assert.ok((await page.count('.section-title')) >= 2, 'weeks of training span more than one month');
+    await audit('history');
     await page.tap('[data-action=open-session]');
     await waitKey('summary-');
     const latest = history.sessions[history.sessions.length - 1];
     const sum = S.sessionSummary(history, latest);
     assert.match(await page.text('.compare'), sum.change == null ? /^Your last / : Math.round(Math.abs(sum.change) * 100) === 0 ? /^Volume is level with your last / : sum.change > 0 ? /^Volume is up \d+% on your last / : /^Volume is down \d+% on your last /);
     assert.equal(await page.count('.hero ~ .section .row-lead.is-star'), sum.records.length);
+    assert.equal(await page.evaluate(() => document.querySelector('[data-action=back]').getAttribute('aria-label')), 'Back to Workouts');
     await audit('summary-history');
     await page.tap('[data-action=back]');
+    await waitKey('history');
+    await page.tap('[data-action=back]');
     await waitKey('progress');
+
+    /* Lifts. */
+    await progressView('lifts');
+    const logged = S.loggedExercises(history);
+    const from12 = A.rangeFrom('12w', todayKey);
+    const points = (id, from) => A.liftSeries(history, id).filter((p) => !from || p.key >= from);
+    const linePoints = () => page.evaluate(() => { const line = document.querySelector('[data-key="chart-trend"] .series-line'); return line ? line.getAttribute('d').split('L').length : 0; });
+    const trend = points(logged[0], from12);
+    assert.ok(trend.length > 2);
+    assert.equal(await linePoints(), trend.length);
+    assert.equal(await page.text('[data-key="chart-trend"] .end-label'), fmtWeight(Math.round(trend[trend.length - 1].e1rm)));
+    assert.equal(await page.count('[data-key="chart-trend"] select option'), logged.length);
+    // A tap further along the line moves the tooltip to another session.
+    await page.tapAt('[data-key="chart-trend"] svg.plot', 0.12, 0.5);
+    await page.waitFor(() => document.querySelector('[data-key="chart-trend"] .chart.has-tip'));
+    const firstTip = await page.text('[data-key="chart-trend"] .tip');
+    await page.tapAt('[data-key="chart-trend"] svg.plot', 0.85, 0.5);
+    await page.waitFor((was) => document.querySelector('[data-key="chart-trend"] .tip').innerText !== was, firstTip);
+    await shot('progress-history-trend');
+    // A shorter period shows fewer sessions, and all time shows them all.
+    const short = points(logged[0], A.rangeFrom('4w', todayKey));
+    assert.ok(short.length >= 1 && short.length < trend.length);
+    await choose('range', '4w');
+    await page.waitFor((count) => { const line = document.querySelector('[data-key="chart-trend"] .series-line'); return (line ? line.getAttribute('d').split('L').length : 0) === (count > 1 ? count : 0); }, short.length, { timeout: 4000, what: 'the chart to show four weeks' });
+    await choose('range', 'all');
+    await page.waitFor((count) => document.querySelector('[data-key="chart-trend"] .series-line')?.getAttribute('d').split('L').length === count, points(logged[0], null).length, { timeout: 4000, what: 'the chart to show every session' });
+    await choose('range', '12w');
+    // Another exercise, by its picker.
+    const other = logged.find((id) => EXERCISES[id].load === 'bodyweight') || logged[1];
+    await page.evaluate((id) => { const select = document.querySelector('[data-key="chart-trend"] select'); select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); }, other);
+    await page.waitFor((count) => document.querySelector('[data-key="chart-trend"] .series-line')?.getAttribute('d').split('L').length === count, points(other, from12).length);
+
+    // Every lift in a row of its own: where it stands, how it is doing, and how far it has moved.
+    const lifts = A.liftsOverview(history, from12);
+    assert.deepEqual(lifts.map((lift) => lift.exerciseId), logged);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.row.lift')].map((el) => `${el.dataset.exercise}: ${el.dataset.status}`)), lifts.map((lift) => `${lift.exerciseId}: ${lift.status}`));
+    assert.equal(await page.count('.row.lift .spark'), lifts.length);
+    const moved = (lift) => {
+      const change = lift.bodyweight ? lift.change : Math.round(lift.change);
+      return change === 0 ? 'No change' : `${change > 0 ? 'Up' : 'Down'} ${Math.round(Math.abs(change) * 10) / 10}`;
+    };
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('.row.lift')].map((el) => `${el.querySelector('.lift-value').textContent} / ${el.querySelector('.delta').textContent.replace(/\s+/g, ' ').trim()}`)),
+      lifts.map((lift) => `${lift.bodyweight ? `${lift.latest.reps} reps` : `${Math.round(lift.latest.e1rm)} lb`} / ${moved(lift)}`),
+    );
+    assert.ok(new Set(lifts.map((lift) => lift.status)).size >= 2, 'the lifts are not all doing the same');
+    await audit('progress-lifts-history');
+
+    // One lift's own screen: its bests, and every session of it.
+    const liftId = logged[0];
+    await page.tap(`.row.lift[data-exercise="${liftId}"]`);
+    await waitKey(`lift-${liftId}`);
+    const bests = A.personalBests(history, liftId);
+    assert.equal(await rowValue('Best Estimated 1RM'), `${Math.round(bests.e1rm.value)} lb`);
+    assert.equal(await rowValue('Heaviest Set'), `${fmtWeight(bests.heaviest.weight)} lb \u00d7 ${bests.heaviest.reps}`);
+    assert.equal(await rowValue('Most Volume in a Session'), `${fmtNumber(bests.volume.value)} lb`);
+    const sessions = points(liftId, null);
+    assert.equal(await page.count('[data-action=open-session]'), sessions.length);
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('.section-title')].pop().textContent), `${sessions.length} Sessions`);
+    assert.equal(await page.evaluate(() => document.querySelector('[data-key="chart-lift"] .series-line').getAttribute('d').split('L').length), trend.length);
+    // The name is at the head of the page; the bar shows it once that has scrolled away, and Back stays where it is.
+    const barTitle = () => page.evaluate(() => getComputedStyle(document.querySelector('.navbar .navbar-title')).opacity === '1');
+    await still();
+    assert.equal(await barTitle(), false);
+    await page.evaluate(() => { document.getElementById('screen').scrollTop = 300; });
+    await page.waitFor(() => document.getElementById('frame').classList.contains('is-scrolled'), { timeout: 4000, what: 'the bar to notice the page has scrolled' });
+    await still();
+    assert.equal(await barTitle(), true);
+    assert.equal(await page.text('.navbar .navbar-name'), EXERCISES[liftId].name);
+    await page.evaluate(() => { document.getElementById('screen').scrollTop = 0; });
+    await page.waitFor(() => !document.getElementById('frame').classList.contains('is-scrolled'), { timeout: 4000, what: 'the page to be back at its top' });
+    await still();
+    assert.equal(await barTitle(), false);
+    await audit('lift-history');
+    // A session in the list opens that workout, and Back returns to the lift.
+    await page.tap('[data-action=open-session]');
+    await waitKey('summary-');
+    await page.tap('[data-action=back]');
+    await waitKey(`lift-${liftId}`);
+    await page.tap('[data-action=back]');
+    await waitKey('progress');
+
+    /* Training. */
+    await progressView('training');
+    // Volume is charted one workout day at a time, each against its own earlier sessions.
+    for (const day of DAYS) {
+      await choose('day', day.id);
+      const series = A.dayVolumeSeries(history, day.id).filter((p) => p.key >= from12);
+      assert.ok(series.length > 2, `${day.name} was done more than twice`);
+      await page.waitFor((count) => document.querySelector('[data-key="chart-volume"] .series-line')?.getAttribute('d').split('L').length === count, series.length, { timeout: 4000, what: `the volume of every ${day.name}` });
+      assert.equal(await page.text('[data-key="chart-volume"] .end-label'), fmtNumber(series[series.length - 1].volume));
+      assert.match(await page.text('[data-key="chart-volume"] .fineprint'), new RegExp(`^The latest ${day.name} is (up \\d+% on|down \\d+% on|level with) the one before it\\.$`));
+    }
+    await page.tap('[data-key="chart-volume"] [data-action=table]');
+    await page.waitFor(() => document.querySelector('[data-key="chart-volume"] table.data'));
+    assert.equal(await page.count('[data-key="chart-volume"] table.data tbody tr'), A.dayVolumeSeries(history, DAYS[DAYS.length - 1].id).filter((p) => p.key >= from12).length);
+    await page.tap('[data-key="chart-volume"] [data-action=table]');
+    await page.waitFor(() => document.querySelector('[data-key="chart-volume"] svg.plot'));
+
+    // How the exercises ended: steps up, holds and misses, with a mark for each.
+    const mix = A.outcomeMix(history, from12);
+    assert.ok(mix.progress > 0 && mix.hold > 0 && mix.miss > 0);
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-outcomes"] [data-outcome]')].map((el) => `${el.dataset.outcome}: ${el.querySelector('strong').textContent}`)),
+      [`progress: ${mix.progress}`, `hold: ${mix.hold}`, `miss: ${mix.miss}`],
+    );
+    assert.equal(await page.count('[data-key="chart-outcomes"] .mix-seg'), 3);
+    assert.equal(await page.count('[data-key="chart-outcomes"] [data-outcome] svg'), 3, 'each result has its mark, not only its colour');
+    await page.tapAt('[data-key="chart-outcomes"] svg.plot', 0.02, 0.5);
+    await page.waitFor(() => document.querySelector('[data-key="chart-outcomes"] .chart.has-tip'));
+    assert.equal(await page.text('[data-key="chart-outcomes"] .tip'), `${mix.progress} of ${mix.total} \u00b7 ${Math.round((mix.progress / mix.total) * 100)}%\nStep Up`);
+    await page.tap('[data-key="chart-outcomes"] [data-action=table]');
+    await page.waitFor(() => document.querySelectorAll('[data-key="chart-outcomes"] table.data tbody tr').length === 3);
+    await page.tap('[data-key="chart-outcomes"] [data-action=table]');
+    await page.waitFor(() => document.querySelector('[data-key="chart-outcomes"] svg.plot'));
+
+    // The weeks as bars: a bar for each week with training in it.
+    const weeks = A.weeklyTotals(history, todayKey, 12);
+    assert.equal(await page.count('[data-key="chart-load"] .col-bar'), weeks.filter((w) => w.sets > 0).length);
+    assert.equal(await page.count('[data-key="chart-load"] .col-bar') + await page.count('[data-key="chart-load"] .col-stub'), 12);
+    await audit('progress-training-history');
+
+    /* Records. */
+    await progressView('records');
+    assert.ok(records.length > 0);
+    assert.equal(await page.count('.row-lead.is-star'), Math.min(60, records.length));
+    assert.equal(await page.evaluate(() => document.querySelector('.row-lead.is-star').closest('.row').querySelector('.row-title').textContent), EXERCISES[records[records.length - 1].exerciseId].name);
+    assert.ok((await page.text('.view-lead')).startsWith(`${records.length} records so far, `));
+    await audit('progress-records');
+    await progressView('overview');
 
     // The program shows where every lift now stands.
     await tab('program');
@@ -993,6 +1412,46 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
       );
     }
     await audit('program-history');
+  });
+
+  step('a part of a whole too thin for a finger can still be picked, and so can the parts beside it', async () => {
+    await tab('progress');
+    // The chart is drawn by the app's own code, with one part of a hundredth and one of a fiftieth.
+    const picked = await page.evaluate(async () => {
+      const { mixBar } = await import('./charts.js');
+      const chart = mixBar({
+        width: 330, describe: 'A test of thin parts',
+        parts: [
+          { key: 'progress', label: 'Step Up', value: 97, detail: '97 of 100' },
+          { key: 'hold', label: 'Hold', value: 1, detail: '1 of 100' },
+          { key: 'miss', label: 'Miss', value: 2, detail: '2 of 100' },
+        ],
+      });
+      document.getElementById('screen').prepend(chart);
+      const svg = chart.querySelector('svg');
+      const frame = svg.getBoundingClientRect();
+      const [wide, thin, last] = [...svg.querySelectorAll('.mix-seg')].map((el) => el.getBoundingClientRect());
+      const touch = (x) => {
+        svg.dispatchEvent(new PointerEvent('pointerdown', { clientX: x, clientY: frame.top + frame.height / 2, bubbles: true, pointerType: 'touch' }));
+        return chart.querySelector('.tip span').textContent;
+      };
+      const out = {
+        widths: [wide.width, thin.width, last.width].map(Math.round),
+        height: Math.round(frame.height),
+        farFromThin: touch(wide.left + 30),
+        onThin: touch(thin.left + thin.width / 2),
+        besideThin: touch(thin.left - 14),
+        onLast: touch(last.right - 2),
+      };
+      chart.remove();
+      return out;
+    });
+    assert.ok(picked.widths[1] < 12 && picked.widths[2] < 16, `the thin parts are ${picked.widths[1]} and ${picked.widths[2]} px wide`);
+    assert.ok(picked.height >= 44, 'the bar is a finger high to touch');
+    assert.deepEqual(
+      { farFromThin: picked.farFromThin, onThin: picked.onThin, besideThin: picked.besideThin, onLast: picked.onLast },
+      { farFromThin: 'Step Up', onThin: 'Hold', besideThin: 'Hold', onLast: 'Miss' },
+    );
   });
 
   step('dark mode and Reduce Motion: the same screens, still sound', async () => {

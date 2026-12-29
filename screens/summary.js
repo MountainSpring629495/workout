@@ -76,7 +76,10 @@ export function summaryScreen(app, route) {
     ? h('div', { class: 'footer-actions' }, h('button', { class: 'btn btn-primary', type: 'button', dataset: { action: 'summary-done' }, onclick: () => app.home('today') }, 'Done'))
     : null;
 
-  const bar = fresh ? null : navBar({ title: 'Workout', onBack: () => app.back(), backLabel: 'Progress' });
+  // It is opened from the dashboard, from the list of every workout, or from a lift's own sessions.
+  const under = app.ui.stack[app.ui.stack.length - 2];
+  const from = under?.name === 'history' ? 'Workouts' : under?.name === 'lift' ? 'the lift' : 'Progress';
+  const bar = fresh ? null : navBar({ title: 'Workout', onBack: () => app.back(), backLabel: from });
 
   return { key: `summary-${session.id}`, bar, body, bottom };
 }

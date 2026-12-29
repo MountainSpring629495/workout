@@ -11,6 +11,7 @@ import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
 import { APP_VERSION } from '../version.js';
+import { ICON_IDS, DEFAULT_ICON, iconFile } from '../themes.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (path) => readFileSync(join(ROOT, path), 'utf8');
@@ -146,6 +147,21 @@ describe('styles.css', () => {
   test('loads nothing: no imports, no web fonts, no images by address', () => {
     assert.doesNotMatch(css, /@import|@font-face|url\s*\(/);
   });
+
+  test('every face is the phone\u2019s own: San Francisco for text, its rounded cut for figures', () => {
+    const light = css.match(/:root\s*\{([^}]*)\}/)[1];
+    // The system face first, so that it is San Francisco on the phone; the names after it are for other computers.
+    assert.match(light, /--body:\s*-apple-system,\s*system-ui,/);
+    assert.match(light, /--round:\s*ui-rounded,\s*"SF Pro Rounded",\s*-apple-system,/);
+    // Nothing sets a face of its own: every rule takes one of the two, or inherits.
+    const families = [...css.matchAll(/font-family:\s*([^;}]+)/g)].map((m) => m[1].trim());
+    assert.ok(families.length > 5);
+    for (const family of families) assert.equal(family, 'var(--round)', `a rule sets font-family: ${family}`);
+    const shorthands = [...css.matchAll(/[\s;{]font:\s*([^;}]+)/g)].map((m) => m[1].trim());
+    assert.deepEqual(shorthands.sort(), ['17px/22px var(--body)', 'inherit']);
+    // The spacing between letters is left to the face, which sets it for each size as the phone does.
+    assert.doesNotMatch(css, /letter-spacing/);
+  });
 });
 
 describe('modules', () => {
@@ -252,10 +268,12 @@ describe('manifest', () => {
     }
   });
 
-  /* Read one pixel's opacity from an icon written by tools/make-icons.mjs (8-bit RGBA, unfiltered rows). */
-  function alphaAt(path, x, y) {
+  /* The pixels of an icon written by tools/make-icons.mjs: 8-bit RGBA, each row filtered one of the five ways the format has. */
+  function pixelsOf(path) {
     const png = readFileSync(join(ROOT, path));
+    assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG', `${path} is not a PNG`);
     const size = png.readUInt32BE(16);
+    assert.equal(png.readUInt32BE(20), size, `${path} is not square`);
     assert.deepEqual([...png.subarray(24, 26)], [8, 6], `${path} is not 8-bit RGBA`);
     const parts = [];
     for (let at = 8; at < png.length;) {
@@ -264,9 +282,25 @@ describe('manifest', () => {
       at += 12 + length;
     }
     const raw = inflateSync(Buffer.concat(parts));
-    const row = y * (size * 4 + 1);
-    assert.equal(raw[row], 0, `${path} uses a row filter this test does not read`);
-    return raw[row + 1 + x * 4 + 3];
+    const stride = size * 4;
+    const out = Buffer.alloc(stride * size);
+    const paeth = (a, b, c) => { const p = a + b - c; const pa = Math.abs(p - a); const pb = Math.abs(p - b); const pc = Math.abs(p - c); return pa <= pb && pa <= pc ? a : pb <= pc ? b : c; };
+    for (let y = 0; y < size; y++) {
+      const type = raw[y * (stride + 1)];
+      for (let i = 0; i < stride; i++) {
+        const left = i >= 4 ? out[y * stride + i - 4] : 0;
+        const up = y ? out[(y - 1) * stride + i] : 0;
+        const corner = y && i >= 4 ? out[(y - 1) * stride + i - 4] : 0;
+        const guess = type === 0 ? 0 : type === 1 ? left : type === 2 ? up : type === 3 ? (left + up) >> 1 : paeth(left, up, corner);
+        out[y * stride + i] = (raw[y * (stride + 1) + 1 + i] + guess) & 0xff;
+      }
+    }
+    return { size, data: out };
+  }
+
+  function alphaAt(path, x, y) {
+    const { size, data } = pixelsOf(path);
+    return data[(y * size + x) * 4 + 3];
   }
 
   test('the Home Screen icon is 180 by 180 and fills the square, so iOS can round it', () => {
@@ -276,6 +310,26 @@ describe('manifest', () => {
     for (const [x, y] of [[0, 0], [179, 0], [0, 179], [179, 179], [90, 90]]) {
       assert.equal(alphaAt('icons/apple-touch-icon.png', x, y), 255, `pixel ${x},${y} is not opaque`);
     }
+  });
+
+  test('every icon the owner can choose is there: 180 by 180, filling the square, and no two alike', () => {
+    const files = readdirSync(join(ROOT, 'icons')).filter((name) => name.startsWith('app-')).sort();
+    assert.deepEqual(files, ICON_IDS.map((id) => `app-${id}.png`).sort());
+    assert.equal(ICON_IDS.length, 48);
+    const seen = new Map();
+    for (const id of ICON_IDS) {
+      const { size, data } = pixelsOf(iconFile(id));
+      assert.equal(size, 180, id);
+      for (const [x, y] of [[0, 0], [179, 0], [0, 179], [179, 179], [90, 90]]) assert.equal(data[(y * 180 + x) * 4 + 3], 255, `${id}: pixel ${x},${y} is not opaque`);
+      const print = data.toString('base64');
+      assert.ok(!seen.has(print), `${id} is drawn the same as ${seen.get(print)}`);
+      seen.set(print, id);
+    }
+  });
+
+  test('the icon the page names before anything is chosen is the default one', () => {
+    assert.deepEqual(pixelsOf('icons/apple-touch-icon.png'), pixelsOf(iconFile(DEFAULT_ICON)));
+    assert.match(read('index.html'), /<link rel="apple-touch-icon" href="icons\/apple-touch-icon\.png">/);
   });
 
   test('the maskable icon fills the square and the plain icons have rounded corners', () => {
