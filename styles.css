@@ -139,9 +139,24 @@
   --body: -apple-system, system-ui, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --round: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 
-  --safe-top: env(safe-area-inset-top, 0px);
+  /*
+   * Where the screen starts. As well as the status area, where the page runs
+   * under it, there is the strip iOS takes for itself in an app on the Home
+   * Screen: see --edge-gap below.
+   */
+  --edge-gap: 0px;
+  --safe-top: calc(env(safe-area-inset-top, 0px) + var(--edge-gap));
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+/*
+ * An app on the Home Screen of an iPhone or iPad is laid out below the status
+ * bar, and iOS (26.1 and later) lays a fade of its own over the top of the
+ * page, on top of whatever is drawn there. A page cannot switch that off, so
+ * nothing is put there: every screen, and every bar, starts this much lower.
+ * The app marks the page when the phone says it was opened from the Home Screen.
+ */
+:root[data-home="ios"] { --edge-gap: 20px; }
 
 @media (prefers-color-scheme: dark) {
   :root {

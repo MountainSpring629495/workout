@@ -1512,6 +1512,86 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     assert.deepEqual({ barTop: scrolled.barTop, backTop: scrolled.backTop }, { barTop: 0, backTop: atRest.backTop }, 'the bar stays where it is when the screen scrolls');
   });
 
+  step('on an iPhone’s Home Screen: the strip at the top that iOS fades is left empty', async () => {
+    // There the page is laid out below the status bar, with no inset of its own, and iOS (26.1 and
+    // later) lays a fade over its first few pixels. No browser here draws that fade. What can be
+    // checked is that the app leaves the strip empty when the phone says where it is, which it
+    // does through navigator.standalone: only iOS has that.
+    const STRIP = 20;
+    const onHomeScreen = (yes) => page.evaluate((on) => { window.__app.homeScreen = on ? 'ios' : null; window.__app.standalone = on; window.__app.render(); }, yes);
+    // The highest thing drawn at rest: the content of the screen, and whatever the bar holds.
+    const highest = () => page.evaluate(() => {
+      const drawn = [...document.querySelectorAll('#screen > *, #topbar .nav-back, #topbar .nav-action')]
+        .filter((el) => el.getClientRects().length > 0);
+      return Math.round(Math.min(...drawn.map((el) => el.getBoundingClientRect().top)));
+    });
+    const firstLine = () => page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('.titlebar-text').firstElementChild);
+      return Math.round(range.getBoundingClientRect().top);
+    });
+    // A tab comes back as far down as it was left. What is measured here is the screen at its top.
+    const atTop = async (id) => {
+      await tab(id);
+      await page.evaluate(() => { document.getElementById('screen').scrollTop = 0; });
+      await still();
+    };
+
+    await atTop('today');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.home ?? null), null, 'in a browser the page is not marked');
+    const inBrowser = { highest: await highest(), line: await firstLine() };
+    assert.equal(inBrowser.highest, 0, 'in a browser the screen starts at the top');
+
+    await onHomeScreen(true);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.home), 'ios');
+    for (const id of ['today', 'program', 'progress', 'settings']) {
+      await atTop(id);
+      assert.ok(await highest() >= STRIP, `${id}: the screen starts at ${await highest()}`);
+      // Words need more room than a box does: the first line is clear of the strip by a margin.
+      assert.ok(await firstLine() >= STRIP + 8, `${id}: the first line starts at ${await firstLine()}`);
+    }
+    await atTop('today');
+    assert.equal(await firstLine(), inBrowser.line + STRIP, 'the date is exactly that much lower than in a browser');
+    await audit('today-home-screen');
+
+    // A screen with a bar: its buttons are clear of the strip too, and the content is still below the bar.
+    await atTop('settings');
+    await page.tap('[data-action=equip-bars]');
+    await waitKey('equipment-bars');
+    await still();
+    const pushed = await page.evaluate(() => {
+      const bar = document.querySelector('.navbar').getBoundingClientRect();
+      const back = document.querySelector('.navbar [data-action=back]').getBoundingClientRect();
+      const first = document.querySelector('#screen .section').getBoundingClientRect();
+      return { barTop: Math.round(bar.top), barBottom: Math.round(bar.bottom), backTop: Math.round(back.top), contentTop: Math.round(first.top) };
+    });
+    assert.equal(pushed.barTop, 0, 'the fade behind the bar still starts at the very top');
+    assert.ok(pushed.backTop >= STRIP, `the Back button starts at ${pushed.backTop}`);
+    assert.ok(pushed.contentTop >= pushed.barBottom, `the content starts at ${pushed.contentTop}, under a bar that ends at ${pushed.barBottom}`);
+    await audit('equipment-home-screen');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+
+    // A workout, where the bar holds the title, the time and a button.
+    await atTop('today');
+    await page.tap('[data-action=start]');
+    await waitKey('workout');
+    await still();
+    assert.ok(await highest() >= STRIP, `the workout starts at ${await highest()}`);
+    await audit('workout-home-screen');
+    // Nothing is ticked, so finishing only asks whether to drop it.
+    await page.tap('[data-action=finish-top]');
+    await sheetOpen();
+    await page.tap('.sheet [data-action=confirm]');
+    await waitKey('today');
+    await sheetsGone();
+
+    await onHomeScreen(false);
+    await atTop('today');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.home ?? null), null);
+    assert.deepEqual({ highest: await highest(), line: await firstLine() }, inBrowser, 'and in a browser everything is where it was');
+  });
+
   step('a workout left for hours waits on Today instead of opening itself', async () => {
     const old = clone(history);
     const started = Date.now() - 7 * 60 * 60 * 1000;

@@ -42,6 +42,8 @@ A tab has its title in large type at the top of the page; once that has scrolled
 
 Nothing uses `position: fixed` (a test forbids it), and nothing sticks to the top of the area that scrolls either: the bars are laid over one frame the height of the screen. A bar that sticks keeps inside the padding of the area it scrolls in, and that padding is the status area, so on a phone with a notch it would sit that much too low. Under each bar the content fades into the frame's own background, which the bar paints again along its edge of the frame. That is why the light behind the page is given in pixels from the top or from the bottom edge: so that the two line up exactly.
 
+**The strip at the top of a Home Screen app.** Opened from the Home Screen of an iPhone, the page is laid out below the status bar, with no inset of its own to keep clear of. From iOS 26.1 the phone also lays a fade of its own over the first few pixels of the page, on top of whatever is drawn there, and a page has no way to switch that off. So nothing is put there: when the phone says the app was opened from its Home Screen (`navigator.standalone`, which only iOS has), the app marks the page (`data-home="ios"`) and the styles start every screen, and every bar, 20 pixels lower (`--edge-gap`, which is part of `--safe-top`). In a browser the gap is zero. Version 1.3.0 did not leave it, and the date at the top of Today was cut into.
+
 ### Themes
 
 Settings, Theme offers ten colours: green, teal, blue, indigo, purple, pink, red, orange, gold and graphite. `themes.js` lists them and `styles.css` has a block for each, with its accent for a light page, its accent for a dark page, and the two colours of the light behind everything. The choice is kept with the settings and is an attribute on the page (`data-tint`); the styles do the rest.
@@ -96,7 +98,7 @@ Unit tests: every worked example and rule of the calculation engine, the program
 npm run test:ui
 ```
 
-Drives the whole app in a browser set up like the phone: 402 by 874, device scale 3, touch. It goes through first-run setup, a full workout, the summary, the dashboard and a lift's own screen, a change of theme and of icon, resuming after a reload, backup and restore, dark mode, a notch and a Home indicator (on a tab and on a pushed screen), working with the server gone, and installing an update. It fails on any request that leaves the app's own address, and on any control smaller than 44 by 44.
+Drives the whole app in a browser set up like the phone: 402 by 874, device scale 3, touch. It goes through first-run setup, a full workout, the summary, the dashboard and a lift's own screen, a change of theme and of icon, resuming after a reload, backup and restore, dark mode, a notch and a Home indicator (on a tab and on a pushed screen), the strip left empty at the top of an app on an iPhone's Home Screen, working with the server gone, and installing an update. It fails on any request that leaves the app's own address, and on any control smaller than 44 by 44.
 
 It uses a Chromium-family browser already on the computer and downloads nothing: Edge or Chrome, or on Windows the WebView2 runtime when neither can be started.
 
@@ -122,14 +124,14 @@ The first fetches Playwright's library, the one development-only package in `pac
 | `WEBVIEW2_SDK` | The folder holding the WebView2 SDK files, when they are not found by themselves |
 | `UI_SHOTS` | A folder to save a screenshot of every screen into |
 
-**What these tests do not cover.** Playwright's WebKit is the engine, not Safari on an iPhone. It has no Home Screen, no notch (the step that checks the layout under one runs on Chromium only), no share sheet, no keypad and no sound, it does not blur what is behind glass, and it cannot show what the service worker asks the network for (the Chromium run can). The tests check that the page names the chosen icon; that iOS then takes it is something only the phone can show. The test that counts is still the one on the phone:
+**What these tests do not cover.** Playwright's WebKit is the engine, not Safari on an iPhone. It has no Home Screen, no notch (the step that checks the layout under one runs on Chromium only), no share sheet, no keypad and no sound, it does not blur what is behind glass, it does not draw the fade that iOS lays over the top of a Home Screen app (the tests check only that the app leaves that strip empty), and it cannot show what the service worker asks the network for (the Chromium run can). The tests check that the page names the chosen icon; that iOS then takes it is something only the phone can show. The test that counts is still the one on the phone:
 
 1. Install from Safari, and leave "Open as Web App" on.
 2. Switch on airplane mode and open the app from the Home Screen.
 3. Complete a workout.
 4. Close the app in the middle of a workout and open it again.
 5. Export a backup.
-6. Look at the tab bar and the status area in light and in dark.
+6. Look at the tab bar and the status area in light and in dark. The first line of every screen, and the buttons in a bar, should be whole and sharp: nothing cut into or blurred by the fade under the status bar.
 7. In Settings, under "On This Phone", check that Storage reads "Protected" and note what Screen reads. The app is drawn for 402 by 874.
 8. Choose another icon under Settings, App Icon, follow the steps on that screen, and check that the Home Screen shows it.
 

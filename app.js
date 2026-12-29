@@ -194,6 +194,8 @@ const app = {
   storage: { ok: true, error: null, supported: true, persisted: null, usage: null, recovered: false, damaged: false },
   sw: { supported: 'serviceWorker' in navigator, ready: false, waiting: false, reloading: false, reg: null },
   standalone: false,
+  /** 'ios' when the phone itself says the app was opened from its Home Screen; otherwise null. */
+  homeScreen: null,
 
   /** The clock. Tests replace it to move time. */
   now: () => Date.now(),
@@ -483,6 +485,13 @@ function applyAppearance() {
   const link = document.querySelector('link[rel="apple-touch-icon"]');
   const file = iconFile(look.icon);
   if (link && link.getAttribute('href') !== file) link.setAttribute('href', file);
+  // On an iPhone's Home Screen, iOS lays a fade of its own over the top of the page.
+  // The page says where it is, and the styles keep the top of every screen clear of it.
+  if (app.homeScreen) {
+    if (page.dataset.home !== app.homeScreen) page.dataset.home = app.homeScreen;
+  } else if (page.dataset.home !== undefined) {
+    delete page.dataset.home;
+  }
 }
 
 function render() {
@@ -678,7 +687,11 @@ function listen() {
   });
 
   const standalone = window.matchMedia('(display-mode: standalone)');
-  const noteStandalone = () => { app.standalone = standalone.matches || navigator.standalone === true; };
+  const noteStandalone = () => {
+    app.standalone = standalone.matches || navigator.standalone === true;
+    // Only iOS has navigator.standalone, and it is true only in an app on the Home Screen.
+    app.homeScreen = navigator.standalone === true ? 'ios' : null;
+  };
   noteStandalone();
   standalone.addEventListener('change', () => { noteStandalone(); render(); });
 }

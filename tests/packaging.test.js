@@ -119,6 +119,20 @@ describe('styles.css', () => {
     assert.match(css, /env\(safe-area-inset-bottom/);
   });
 
+  test('on an iPhone\u2019s Home Screen, every screen starts below the strip that iOS fades at the top of the page', () => {
+    const root = css.match(/:root\s*\{([^}]*)\}/)[1];
+    assert.match(root, /--edge-gap:\s*0px;/, 'in a browser nothing is added');
+    assert.match(root, /--safe-top:\s*calc\(env\(safe-area-inset-top, 0px\) \+ var\(--edge-gap\)\);/);
+    const home = css.match(/:root\[data-home="ios"\]\s*\{([^}]*)\}/);
+    assert.ok(home, 'a page marked as an app on an iPhone\u2019s Home Screen has a rule of its own');
+    const gap = Number(home[1].match(/--edge-gap:\s*(\d+)px;/)[1]);
+    assert.ok(gap >= 20 && gap <= 32, `the strip left empty is ${gap}px`);
+    // Whatever starts at the top starts from --safe-top, so nothing can forget the strip.
+    assert.equal(css.match(/env\(safe-area-inset-top/g).length, 1);
+    // The phone says where the app is through navigator.standalone, which only iOS has.
+    assert.match(read('app.js'), /app\.homeScreen = navigator\.standalone === true \? 'ios' : null;/);
+  });
+
   test('controls do not zoom on a double tap, select text, or show the long-press callout', () => {
     assert.match(css, /touch-action:\s*manipulation/);
     assert.match(css, /-webkit-user-select:\s*none/);
@@ -200,6 +214,17 @@ describe('modules', () => {
       const hit = code(read(file)).match(/(?<![\w$.])(?:window\.|globalThis\.|self\.)?(alert|confirm|prompt)\s*\(/);
       assert.equal(hit, null, `${file} calls ${hit && hit[1]}()`);
     }
+  });
+
+  test('the app object names nothing twice, so a piece of state can never take the place of an action', () => {
+    // JavaScript allows it without a word: the later one wins, and writing to the field then removes the action.
+    const source = read('app.js');
+    const start = source.indexOf('const app = {');
+    const end = source.indexOf('\n};', start);
+    assert.ok(start > 0 && end > start);
+    const names = [...source.slice(start, end).matchAll(/^  (?:async )?([A-Za-z_$][\w$]*)\s*(?:\(|:|,$)/gm)].map((m) => m[1]);
+    assert.ok(names.length >= 30, `found ${names.length} names`);
+    assert.deepEqual(names.filter((name, i) => names.indexOf(name) !== i), []);
   });
 });
 
