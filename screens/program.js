@@ -1,11 +1,12 @@
-/** Program: the four days with current targets, cues and alternates. */
+/** Program: the four days of the program the phone follows, with current targets, cues and alternates. */
 
 import { h, icon, openSheet, toast } from '../ui.js';
 import * as S from '../session.js';
-import { DAYS, EXERCISES, LOAD_LABEL } from '../program.js';
+import { EXERCISES, LOAD_LABEL, dayById, programFor } from '../program.js';
 import { fmtClock, fmtMinutes, lb, setsText, breakdownText, fmtDate } from '../format.js';
 import * as E from '../engine.js';
 import { titleBar, navBar, chevron, note } from './parts.js';
+import { formFigure, formWell } from './formview.js';
 
 function targetText(plan) {
   if (plan.exercise.load === 'bodyweight') return 'Bodyweight';
@@ -15,15 +16,13 @@ function targetText(plan) {
 function exerciseSheet(app, dayId, slotIndex) {
   openSheet((close) => {
     const doc = app.doc;
-    const day = DAYS.find((d) => d.id === dayId);
+    const day = dayById(dayId);
     const plan = S.planSlot(doc, day, slotIndex);
     const ex = plan.exercise;
     const { sets, lo, hi, rest } = plan.prescribed;
-    const facts = [
-      ['Sets and Reps', `${sets} \u00d7 ${lo}\u2013${hi}${ex.perSide ? ' per side' : ''}`],
-      ['Rest', fmtClock(rest)],
-      ['Load', LOAD_LABEL[ex.load]],
-    ];
+    // What is prescribed is one line under the name, as on the workout itself. The rows are what changes.
+    const meta = `${sets} \u00d7 ${lo}\u2013${hi}${ex.perSide ? ' per side' : ''} \u00b7 Rest ${fmtClock(rest)} \u00b7 ${LOAD_LABEL[ex.load]}`;
+    const facts = [];
     if (ex.load !== 'bodyweight') {
       if (plan.target != null) {
         const how = breakdownText(E.plateBreakdown(ex.load, plan.target, doc.settings));
@@ -49,13 +48,16 @@ function exerciseSheet(app, dayId, slotIndex) {
     return [
       h('p', { class: 'sheet-kicker' }, `${day.name} \u00b7 ${ex.group}`),
       h('h2', { class: 'sheet-title' }, ex.name),
-      h('p', { class: 'sheet-text' }, h('strong', null, 'Setup: '), ex.setup),
+      h('p', { class: 'sheet-meta' }, meta),
+      formWell(ex),
       h('ul', { class: 'cues-list' }, ex.cues.map((cue) => h('li', null, cue))),
       h('dl', { class: 'facts is-sheet' }, facts.map(([term, value]) => h('div', { class: 'fact' }, h('dt', null, term), h('dd', null, value)))),
       other ? h('div', { class: 'swap-card' },
+        h('div', { class: 'swap-figure' }, formFigure(other.id, { label: `How the ${other.name} moves` })),
         h('p', { class: 'swap-label' }, plan.swapped ? 'Original Exercise' : 'Alternate'),
         h('p', { class: 'swap-name' }, other.name),
-        h('p', { class: 'swap-setup' }, blocked || other.setup),
+        // The drawing says what the other lift is; its set-up is shown once it is the one in use.
+        blocked ? h('p', { class: 'swap-setup' }, blocked) : null,
         h('button', {
           class: 'btn btn-fill btn-small', type: 'button', disabled: Boolean(blocked), dataset: { action: 'swap' },
           onclick: () => {
@@ -90,15 +92,16 @@ function dayCard(app, day, isNext) {
 }
 
 export function programScreen(app) {
+  const program = programFor(app.doc.settings);
   const next = S.nextDay(app.doc);
-  const easing = app.doc.settings.easeIn && DAYS.some((day) => S.completionsOf(app.doc, day.id) < 2);
+  const easing = app.doc.settings.easeIn && program.days.some((day) => S.completionsOf(app.doc, day.id) < 2);
   return {
     bar: navBar({ title: 'Program', large: true }),
     body: [
-      titleBar({ title: 'Program', eyebrow: 'Four days, upper and lower' }),
-      DAYS.map((day) => dayCard(app, day, day.id === next.id)),
+      titleBar({ title: 'Program', eyebrow: program.eyebrow }),
+      program.days.map((day) => dayCard(app, day, day.id === next.id)),
       h('div', { class: 'page-notes' },
-        note('Each muscle group is trained twice a week. Tap an exercise for its cues, its target and its alternate.'),
+        note(`${program.note} Tap an exercise for its cues, its target and its alternate.`),
         easing ? note('Ease-in is on: until a day has been done twice, its 3-set exercises show 2 sets.') : null),
     ],
   };

@@ -30,7 +30,8 @@ import { startServer } from '../../tools/serve.mjs';
 import { defaultDoc, SCHEMA_VERSION } from '../../model.js';
 import * as S from '../../session.js';
 import * as A from '../../analytics.js';
-import { DAYS, EXERCISES, GROUPS } from '../../program.js';
+import { DAYS, EXERCISES, GROUPS, PROGRAMS } from '../../program.js';
+import { PLAYS, REP_MS, formBox, formParts, formStill } from '../../form.js';
 import { fmtMinutes, fmtNumber, fmtWeight, outcomeText, localDateKey, WEEKDAYS_LONG } from '../../format.js';
 import { APP_VERSION } from '../../version.js';
 
@@ -339,9 +340,32 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await waitKey('setup-welcome');
   });
 
-  step('first-run setup: equipment, cable stack, dumbbells, the week', async () => {
+  step('first-run setup: Overall or Focus, then equipment, cable stack, dumbbells, the week', async () => {
     await page.tap('[data-action=setup-next]');
     const title = (text) => page.waitFor((t) => document.querySelector('.setup-head .title')?.textContent === t, text, { timeout: 5000, what: `the "${text}" step` });
+
+    // Straight after Get Started: which program this phone follows. Overall, unless Focus is chosen.
+    await title('What Are You Training For?');
+    await waitKey('setup-profile');
+    const chosen = () => page.evaluate(() => [...document.querySelectorAll('.choice')].map((el) => `${el.dataset.profile}:${el.getAttribute('aria-checked')}`));
+    assert.deepEqual(await chosen(), ['overall:true', 'focus:false']);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.choice-name')].map((el) => el.textContent)), ['Overall', 'Focus']);
+    assert.equal(await page.text('.choice[data-profile=focus] .choice-about'), PROGRAMS.focus.about);
+    assert.equal(await page.text('.choice[data-profile=focus] .choice-days'), 'Glutes A \u00b7 Upper \u00b7 Glutes B \u00b7 Glutes C');
+    assert.equal(await page.text('.choice[data-profile=overall] .choice-sets'), '4 days \u00b7 62 sets a week');
+    assert.equal(await page.text('.choice[data-profile=focus] .choice-sets'), '4 days \u00b7 54 sets a week');
+    await audit('setup-profile');
+    await page.tap('.choice[data-profile=focus]');
+    await page.waitFor(() => document.querySelector('.choice.is-on')?.dataset.profile === 'focus');
+    assert.deepEqual(await chosen(), ['overall:false', 'focus:true']);
+    assert.equal((await stored()).settings.profile, 'focus');
+    await shot('setup-profile-focus');
+    // The rest of this run follows Overall, the program of the brief.
+    await page.tap('.choice[data-profile=overall]');
+    await page.waitFor(() => document.querySelector('.choice.is-on')?.dataset.profile === 'overall');
+    assert.equal((await stored()).settings.profile, 'overall');
+    await page.tap('[data-action=setup-next]');
+
     const notes = () => page.evaluate(() => [...document.querySelectorAll('.note')].map((el) => el.textContent));
     const note = (text) => page.waitFor((t) => [...document.querySelectorAll('.note')].some((el) => el.textContent === t), text, { timeout: 5000, what: `the note "${text}"` });
 
@@ -552,6 +576,13 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await page.tap('.ex.is-open .cues-toggle');
     await page.waitFor(() => !document.querySelector('.ex.is-open .cues-list'));
 
+    // How the lift moves is drawn beside how it is set up, for the exercise that is open and no other.
+    assert.equal(await page.evaluate(() => document.querySelector('.ex.is-open .form-setup strong').textContent), 'Setup');
+    assert.equal(await page.evaluate(() => document.querySelector('.ex.is-open .form-setup').lastChild.textContent), EXERCISES['seated-cable-row'].setup);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#screen svg.form')].map((el) => el.dataset.form)), ['seated-cable-row']);
+    assert.equal(await page.evaluate(() => document.querySelector('.ex.is-open svg.form').getAttribute('aria-label')), 'How the Seated Cable Row moves');
+    assert.equal(await page.evaluate(() => document.querySelector('.ex.is-open [data-action=replay]').getAttribute('aria-label')), 'Play the Seated Cable Row again');
+
     // The rest timer runs out: "Go", then it is cleared with a tap.
     await page.evaluate(() => {
       const ahead = window.__app.doc.activeSession.rest.endsAt - Date.now() + 400;
@@ -638,6 +669,12 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await page.tap('.sheet [data-action=confirm]');
     await toastText(`Now doing ${EXERCISES['pull-up'].name}`);
     await sheetsGone();
+    // The card now draws the pull-up, and plays it from the start although the sheet had been showing it.
+    assert.equal(await page.evaluate(() => document.querySelector('.ex.is-open svg.form').dataset.form), 'pull-up');
+    await page.waitFor((rest) => {
+      const svg = document.querySelector('.ex.is-open svg.form');
+      return [...svg.children].map((el) => el.getAttribute('d') || `${el.getAttribute('cx')} ${el.getAttribute('cy')}`).join('|') !== rest;
+    }, formParts('pull-up', 0).map((p) => p.d || `${p.cx} ${p.cy}`).join('|'), { timeout: 4000, what: 'the drawing of the lift swapped in to move' });
     assert.equal(S.swapSlot(expected, 'upper-a', 3), true);
     assert.equal(await page.text('.ex.is-open .ex-name'), EXERCISES['pull-up'].name);
     assert.equal(await page.count('.ex.is-open .set-bw'), 2);
@@ -864,6 +901,187 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await audit('program-sheet');
     await page.tap('.sheet [data-action=cancel]');
     await sheetsGone();
+  });
+
+  step('proper form: the drawing of a lift plays when it appears, rests, and plays again at a tap; with less motion it is one still picture', async () => {
+    const lift = EXERCISES[DAYS[1].slots[0].exercise];
+    const other = EXERCISES[DAYS[1].slots[0].alternate];
+    const seen = (where) => page.evaluate((sel) => {
+      const svg = document.querySelector(`${sel} svg.form`);
+      if (!svg) return null;
+      return {
+        id: svg.dataset.form, cls: svg.getAttribute('class'), box: svg.getAttribute('viewBox'), label: svg.getAttribute('aria-label'),
+        shapes: [...svg.children].map((el) => `${el.tagName}.${el.getAttribute('class')}`),
+        numbers: [...svg.children].map((el) => el.getAttribute('d') || `${el.getAttribute('cx')} ${el.getAttribute('cy')}`).join('|'),
+        wide: Math.round(svg.getBoundingClientRect().width), high: Math.round(svg.getBoundingClientRect().height),
+      };
+    }, where);
+    const numbersOf = (parts) => parts.map((p) => p.d || `${p.cx} ${p.cy}`).join('|');
+    const shapesOf = (parts) => parts.map((p) => `${p.tag}.${p.cls}`);
+    const openSheetFor = async () => {
+      await page.tap('.day[data-day="lower-a"] .slot[data-slot="0"]');
+      assert.equal(await sheetOpen(), 'Exercise details');
+    };
+
+    await tab('program');
+    await openSheetFor();
+    const opened = Date.now();
+    const first = await seen('.sheet .form-well');
+    assert.equal(first.id, lift.id);
+    assert.equal(first.cls, 'form is-moving');
+    assert.equal(first.label, `How the ${lift.name} moves`);
+    assert.equal(first.box, formBox(lift.id).join(' '));
+    assert.deepEqual(first.shapes, shapesOf(formParts(lift.id, 0)));
+    assert.ok(first.wide >= 140 && first.high >= 84, `the drawing is ${first.wide} by ${first.high}`);
+    // It moves: the same shapes, somewhere else.
+    await page.waitFor((start) => {
+      const svg = document.querySelector('.sheet .form-well svg.form');
+      const now = [...svg.children].map((el) => el.getAttribute('d') || `${el.getAttribute('cx')} ${el.getAttribute('cy')}`).join('|');
+      return now !== start;
+    }, numbersOf(formParts(lift.id, 0)), { timeout: 4000, what: 'the drawing to start moving' });
+    // The alternate is drawn beside its name, so the two can be told apart before a swap.
+    assert.equal((await seen('.sheet .swap-figure')).id, other.id);
+    assert.equal(await page.evaluate(() => document.querySelector('.sheet [data-action=replay]').getAttribute('aria-label')), `Play the ${lift.name} again`);
+    await audit('program-sheet-form');
+
+    // After three repetitions it rests where it began, and stays there.
+    const atRest = numbersOf(formParts(lift.id, 0));
+    await page.waitFor((rest) => {
+      const read = () => [...document.querySelector('.sheet .form-well svg.form').children].map((el) => el.getAttribute('d') || `${el.getAttribute('cx')} ${el.getAttribute('cy')}`).join('|');
+      if (read() !== rest) { window.__restedAt = null; return false; }
+      window.__restedAt = window.__restedAt || performance.now();
+      // Between two repetitions it is at the start for about three quarters of a second. Resting, it stays.
+      return performance.now() - window.__restedAt > 1400;
+    }, atRest, { timeout: 20000, what: 'the drawing to come to rest at the start' });
+    // It cannot have come to rest before it had been through every repetition.
+    assert.ok(Date.now() - opened >= PLAYS * REP_MS, `it rested ${Date.now() - opened} ms after it appeared, and ${PLAYS} repetitions take ${PLAYS * REP_MS}`);
+    // A tap plays it again.
+    await page.tap('.sheet [data-action=replay]');
+    await page.waitFor((rest) => [...document.querySelector('.sheet .form-well svg.form').children].map((el) => el.getAttribute('d') || `${el.getAttribute('cx')} ${el.getAttribute('cy')}`).join('|') !== rest, atRest, { timeout: 4000, what: 'the drawing to move again' });
+    await page.tap('.sheet [data-action=cancel]');
+    await sheetsGone();
+
+    // A phone that asks for less motion is shown both ends of the repetition at once, and nothing moves.
+    await page.media({ reduce: true, scheme: 'light' });
+    await openSheetFor();
+    const still = await seen('.sheet .form-well');
+    assert.equal(still.cls, 'form is-still');
+    assert.deepEqual(still.shapes, shapesOf(formStill(lift.id)));
+    assert.equal(still.numbers, numbersOf(formStill(lift.id)));
+    assert.ok(still.shapes.filter((name) => name.includes('is-ghost')).length >= 6);
+    assert.equal(await page.count('.sheet [data-action=replay]'), 0, 'with nothing to play there is no button to play it');
+    await sleep(600);
+    assert.equal((await seen('.sheet .form-well')).numbers, still.numbers);
+    await audit('program-sheet-form-still');
+    await page.tap('.sheet [data-action=cancel]');
+    await sheetsGone();
+    await page.media({ reduce: false, scheme: 'light' });
+  });
+
+  step('Overall or Focus: Settings changes the program, and the log and the weights stay', async () => {
+    const before = await stored();
+    assert.equal(before.settings.profile, 'overall');
+    assert.ok(before.sessions.length >= 1);
+    const choices = () => page.evaluate(() => [...document.querySelectorAll('.choice')].map((el) => `${el.dataset.profile}:${el.getAttribute('aria-checked')}`));
+
+    await tab('settings');
+    assert.equal(await rowValue('Profile'), 'Overall');
+    await page.tap('[data-action=profile]');
+    await waitKey('profile');
+    assert.deepEqual(await choices(), ['overall:true', 'focus:false']);
+    await audit('profile');
+
+    // With a log behind it the change is asked about first, and Cancel changes nothing.
+    await page.tap('.choice[data-profile=focus]');
+    assert.equal(await sheetOpen(), 'Follow Focus?');
+    assert.match(await page.text('.sheet .sheet-text'), /^Your log, your weights and your swaps are kept\. Your next workout will be Glutes A, the first day of Focus\.$/);
+    await audit('profile-confirm');
+    await page.tap('.sheet [data-action=cancel]');
+    await sheetsGone();
+    assert.deepEqual(await stored(), before);
+    assert.deepEqual(await choices(), ['overall:true', 'focus:false']);
+
+    await page.tap('.choice[data-profile=focus]');
+    await sheetOpen();
+    await page.tap('.sheet [data-action=confirm]');
+    await toastText('Now following Focus');
+    await page.waitFor(() => document.querySelector('.choice.is-on')?.dataset.profile === 'focus');
+    const focus = await stored();
+    assert.equal(focus.settings.profile, 'focus');
+    assert.equal(focus.rotationIndex, 0);
+    assert.deepEqual(focus.sessions, before.sessions);
+    assert.deepEqual(focus.exercises, before.exercises);
+    assert.deepEqual(focus.slotOverrides, before.slotOverrides);
+    assert.deepEqual({ ...focus.settings, profile: 'overall' }, before.settings);
+    await shot('profile-focus');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    assert.equal(await rowValue('Profile'), 'Focus');
+
+    // Program shows the four days of Focus. A lift that is in both programs has brought its weight with it.
+    await tab('program');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.day')].map((el) => el.dataset.day)), PROGRAMS.focus.days.map((day) => day.id));
+    assert.equal(await page.text('.titlebar .eyebrow'), 'Four days, glutes first');
+    assert.equal(await page.evaluate(() => document.querySelector('.day .pill.is-on')?.closest('.day').dataset.day), 'glutes-a');
+    assert.equal(await page.text('.day[data-day="focus-upper"] .slot[data-slot="0"] .slot-name'), 'Seated Smith Shoulder Press');
+    const carried = [];
+    for (const day of PROGRAMS.focus.days) {
+      for (const [index, slot] of day.slots.entries()) {
+        const target = before.exercises[slot.exercise]?.target;
+        const shown = await page.text(`.day[data-day="${day.id}"] .slot[data-slot="${index}"] .slot-target`);
+        if (EXERCISES[slot.exercise].load === 'bodyweight') assert.equal(shown, 'Bodyweight', slot.exercise);
+        else if (target == null) assert.equal(shown, 'No target yet', slot.exercise);
+        else { assert.equal(shown, `${fmtWeight(target)} lb`, slot.exercise); carried.push(slot.exercise); }
+      }
+    }
+    assert.ok(carried.length >= 2, `lifts that brought their weight across: ${carried.join(', ') || 'none'}`);
+    assert.ok((await page.text('#screen')).includes('Glutes are trained on three days a week, shoulders and back on two.'));
+    await audit('program-focus');
+
+    // Progress keeps the workouts of the other program, and compares days of this one.
+    await tab('progress');
+    assert.equal(await page.text('.titlebar .eyebrow'), `${before.sessions.length} ${before.sessions.length === 1 ? 'workout' : 'workouts'} logged`);
+    await progressView('training');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-seg=day] .segment')].map((el) => el.dataset.value)), PROGRAMS.focus.days.map((day) => day.id));
+    // The weekly sets are counted against what Focus plans. A group it gives no sets to is listed only if something was done for it.
+    const listed = await page.evaluate(() => [...document.querySelectorAll('[data-key="chart-groups"] .bar-row .bar-label')].map((el) => el.textContent));
+    for (const group of ['Hamstrings and glutes', 'Quads', 'Core', 'Shoulders', 'Back', 'Chest']) assert.ok(listed.includes(group), `${group} is listed`);
+    assert.ok(!listed.includes('Calves'), 'Calves: nothing planned and nothing done, so not listed');
+    assert.equal(new Set(listed).size, listed.length);
+    await audit('progress-training-focus');
+    await progressView('overview');
+
+    // Today offers the first day of Focus, and its workout holds the lifts of that day, the first one drawn.
+    await tab('today');
+    assert.equal(await page.text('.next .next-name'), 'Glutes A');
+    await page.tap('[data-action=start]');
+    await waitKey('workout');
+    assert.equal(await page.text('.navbar-name'), 'Glutes A');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.ex')].map((el) => el.dataset.exercise)), PROGRAMS.focus.days[0].slots.map((slot) => slot.exercise));
+    assert.equal(await page.evaluate(() => document.querySelector('.ex.is-open svg.form').dataset.form), 'smith-hip-thrust');
+    await audit('workout-focus');
+
+    // The program cannot be changed in the middle of a workout.
+    await page.tap('[data-action=back]');
+    await waitKey('today');
+    await tab('settings');
+    await page.tap('[data-action=profile]');
+    await waitKey('profile');
+    assert.ok((await page.text('#screen')).includes('A workout is in progress. Finish it before you change the program.'));
+    await page.tap('.choice[data-profile=overall]');
+    await toastText('Finish your workout first');
+    assert.equal((await stored()).settings.profile, 'focus');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+
+    // Put everything back as it was, so the rest of this run is on the program of the brief.
+    await page.chooseFiles('[data-action=import]', [await backupFile('before-focus.json', before)]);
+    await sheetOpen();
+    await page.tap('.sheet [data-action=confirm]');
+    await toastText('Backup restored');
+    assert.deepEqual(await stored(), before);
+    await tab('program');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.day')].map((el) => el.dataset.day)), DAYS.map((day) => day.id));
   });
 
   step('settings: equipment, increments and ease-in are stored; version and storage are shown', async () => {

@@ -9,6 +9,7 @@ import * as S from '../session.js';
 import { EXERCISES, dayById } from '../program.js';
 import { fmtClock, fmtWeight, lb, setsText, breakdownText } from '../format.js';
 import { navBar } from './parts.js';
+import { formFigure, formWell, replayForm } from './formview.js';
 
 const START_TIP = 'Choose a weight you could lift for 3 or 4 more reps than the top of the range. If a set feels too easy, add weight for the next set.';
 const CABLE_NOTE = 'At 2:1, a single handle feels like roughly half the selected weight.';
@@ -44,7 +45,6 @@ function guidance(entry, v) {
 
 function cues(v) {
   return h('div', { class: 'cues' },
-    h('p', { class: 'cues-setup' }, h('strong', null, 'Setup: '), v.exercise.setup),
     h('ul', { class: 'cues-list' }, v.exercise.cues.map((cue) => h('li', null, cue))));
 }
 
@@ -121,6 +121,7 @@ function openCard(app, entry, ei) {
         v.alternate
           ? h('button', { class: 'icon-btn is-plain', type: 'button', 'aria-label': 'Swap exercise', dataset: { action: 'swap' }, onclick: () => swapSheet(app, ei) }, icon('swap', 24))
           : null)),
+    formWell(ex),
     showCues ? cues(v) : null,
     guidance(entry, v),
     entry.warmups.length ? warmups(app, entry, ei) : null,
@@ -185,6 +186,7 @@ function swapSheet(app, ei) {
     return [
       h('h2', { class: 'sheet-title' }, v.swapped ? 'Switch back?' : 'Swap Exercise'),
       h('div', { class: 'swap-card' },
+        h('div', { class: 'swap-figure' }, formFigure(other.id, { label: `How the ${other.name} moves` })),
         h('p', { class: 'swap-name' }, other.name),
         h('p', { class: 'swap-setup' }, other.setup)),
       h('p', { class: 'sheet-text' }, blocked || 'It keeps its own weights and progress. The swap stays in place for future sessions until you switch back.'),
@@ -196,7 +198,11 @@ function swapSheet(app, ei) {
             let ok = false;
             app.update((doc) => { ok = S.swapSlot(doc, day, entry.slot); });
             close();
-            if (ok) toast(`Now doing ${other.name}`);
+            if (ok) {
+              // The sheet has been showing this lift for a while: on the card it is shown from the start.
+              replayForm(other.id);
+              toast(`Now doing ${other.name}`);
+            }
           },
         }, `Use ${other.name}`),
         h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => close() }, 'Cancel')),

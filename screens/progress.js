@@ -10,7 +10,7 @@
 import { h, icon, segmented } from '../ui.js';
 import * as S from '../session.js';
 import * as A from '../analytics.js';
-import { EXERCISES, GROUPS, DAYS, dayById } from '../program.js';
+import { EXERCISES, GROUPS, dayById } from '../program.js';
 import { fmtDate, fmtMinutes, fmtNumber, fmtWeight, fmtPct, plural, lb, setsText, recordText, dateFromKey, localDateKey } from '../format.js';
 import { lineChart, barChart, weekStrip, columnChart, mixBar, sparkline, dataTable, chartCard } from '../charts.js';
 import { titleBar, navBar, section, chevron, delta, note } from './parts.js';
@@ -313,7 +313,7 @@ function liftsView(app, width, fromKey) {
 function volumeCard(app, width, fromKey) {
   const doc = app.doc;
   const view = app.ui.progress;
-  const dayId = dayById(view.dayId) ? view.dayId : A.latestDayId(doc);
+  const dayId = S.inProgram(doc, view.dayId) ? view.dayId : A.latestDayId(doc);
   const day = dayById(dayId);
   const all = A.dayVolumeSeries(doc, dayId);
   const series = fromKey ? all.filter((p) => p.key >= fromKey) : all;
@@ -342,7 +342,7 @@ function volumeCard(app, width, fromKey) {
     subtitle: 'Weight \u00d7 reps, each workout against its own earlier sessions',
     controls: h('div', { class: 'chart-controls' }, segmented({
       name: 'day', label: 'Workout', value: dayId,
-      options: DAYS.map((d) => ({ value: d.id, label: d.name })),
+      options: S.daysOf(doc).map((d) => ({ value: d.id, label: d.name })),
       onChange: (id) => app.view((ui) => { ui.progress.dayId = id; }),
     })),
     tableOn: view.table.volume,
@@ -360,11 +360,13 @@ function volumeCard(app, width, fromKey) {
 
 function groupsCard(app, week, width) {
   const { done, planned } = S.weeklyGroupSets(app.doc, week.weekStart);
-  const rows = GROUPS.map((group) => ({
+  // A group the program gives no sets to is listed only in a week when something was done for it anyway.
+  const rows = GROUPS.filter((group) => (planned[group] || 0) > 0 || (done[group] || 0) > 0).map((group) => ({
     label: group,
     value: done[group] || 0,
     planned: planned[group] || 0,
-    detail: `${done[group] || 0} of ${planned[group] || 0} sets`,
+    // "4 of 0" would read as a mistake: sets done for a group the program does not plan are just counted.
+    detail: planned[group] ? `${done[group] || 0} of ${planned[group]} sets` : `${plural(done[group] || 0, 'set')}, none planned`,
   }));
   const total = rows.reduce((n, r) => n + r.value, 0);
   return chartCard({

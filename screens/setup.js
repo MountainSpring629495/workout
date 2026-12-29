@@ -1,12 +1,18 @@
-/** First-run setup: equipment, then the week. Every value has a working default. */
+/** First-run setup: the program, the equipment, then the week. Every value has a working default. */
 
 import { h, icon } from '../ui.js';
 import { emblem, section, banner } from './parts.js';
 import { barsEditor, platesEditor, cableEditor, dumbbellEditor, daysEditor, easeInEditor } from './equipment.js';
 import { backupFileInput } from './settings.js';
+import { profileSetup } from './profile.js';
 
 const STEPS = [
   { id: 'welcome' },
+  {
+    id: 'profile', title: 'What Are You Training For?',
+    lead: 'Choose the program this phone follows. You can change it later in Settings, and nothing you log is lost if you do.',
+    body: (app) => section(null, profileSetup(app)),
+  },
   {
     id: 'bars', title: 'Bars and Plates',
     lead: 'Check these against your rack. They decide which weights the app can ask you to load.',

@@ -91,6 +91,16 @@ export class PhonePage {
             scrolled = true;
           }
         }
+        // A sheet taller than the screen scrolls in itself. What is below its fold is brought up, as a finger would bring it.
+        const sheet = el.closest('.sheet');
+        if (sheet) {
+          const frame = sheet.getBoundingClientRect();
+          if (box.top < frame.top + 4 || box.bottom > frame.bottom - 4) {
+            el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+            box = el.getBoundingClientRect();
+            scrolled = true;
+          }
+        }
         const x = box.left + box.width / 2;
         const y = box.top + box.height / 2;
         const hit = document.elementFromPoint(x, y);

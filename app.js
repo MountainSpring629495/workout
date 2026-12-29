@@ -21,6 +21,7 @@ import { summaryScreen } from './screens/summary.js';
 import { progressScreen, historyScreen } from './screens/progress.js';
 import { liftScreen } from './screens/lift.js';
 import { themeScreen, appIconScreen, installScreen } from './screens/appearance.js';
+import { profileScreen } from './screens/profile.js';
 import { programScreen } from './screens/program.js';
 import { settingsScreen, equipmentScreen, exportBackup } from './screens/settings.js';
 
@@ -38,6 +39,7 @@ const ROUTES = {
   equipment: equipmentScreen,
   theme: themeScreen,
   appicon: appIconScreen,
+  profile: profileScreen,
   lift: liftScreen,
   history: historyScreen,
 };

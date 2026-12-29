@@ -11,7 +11,7 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DAYS, EXERCISES, LOAD_LABEL } from '../program.js';
+import { EXERCISES, LOAD_LABEL, PROFILES, PROGRAMS } from '../program.js';
 
 const OUT = fileURLToPath(new URL('../CUES.md', import.meta.url));
 
@@ -28,6 +28,7 @@ export function cuesMarkdown() {
     '',
     'These are the setup line and the cues the app shows under "How to do it" for each exercise, and in the Program tab.',
     'They are drafts. Nothing here has been checked by a coach, and none of it is final until the owner has read it.',
+    'The same goes for the Focus program itself: its days, sets and reps are a draft on the rules of the brief.',
     '',
     'To change a cue, edit `program.js`, then run `npm run cues` to rewrite this file.',
     '',
@@ -44,18 +45,23 @@ export function cuesMarkdown() {
     out.push(...exerciseLines(EXERCISES[id]), '');
   };
 
-  for (const day of DAYS) {
-    out.push(`## ${day.name}`, '');
-    day.slots.forEach((slot, index) => {
-      const exercise = EXERCISES[slot.exercise];
-      out.push(`### ${index + 1}. ${exercise.name}`, '');
-      out.push(`${slot.sets} sets of ${slot.lo} to ${slot.hi} reps${exercise.perSide ? ' per side' : ''}, ${slot.rest} seconds rest. ${LOAD_LABEL[exercise.load]}.`, '');
-      body(slot.exercise, day.name);
-      if (slot.alternate) {
-        out.push(`#### Alternate: ${EXERCISES[slot.alternate].name}`, '');
-        body(slot.alternate, day.name);
-      }
-    });
+  for (const profile of PROFILES) {
+    const program = PROGRAMS[profile];
+    out.push(`## ${program.name}`, '', program.about, '');
+    for (const day of program.days) {
+      const where = `${program.name}, ${day.name}`;
+      out.push(`### ${day.name}`, '', `${day.focus}.`, '');
+      day.slots.forEach((slot, index) => {
+        const exercise = EXERCISES[slot.exercise];
+        out.push(`#### ${index + 1}. ${exercise.name}`, '');
+        out.push(`${slot.sets} sets of ${slot.lo} to ${slot.hi} reps${exercise.perSide ? ' per side' : ''}, ${slot.rest} seconds rest. ${LOAD_LABEL[exercise.load]}.`, '');
+        body(slot.exercise, where);
+        if (slot.alternate) {
+          out.push(`##### Alternate: ${EXERCISES[slot.alternate].name}`, '');
+          body(slot.alternate, where);
+        }
+      });
+    }
   }
   return `${out.join('\n').trimEnd()}\n`;
 }

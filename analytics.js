@@ -10,7 +10,7 @@
  */
 
 import * as E from './engine.js';
-import { DAYS, EXERCISES, WEEKLY_TARGET, dayById } from './program.js';
+import { EXERCISES, WEEKLY_TARGET, programFor } from './program.js';
 import { localDateKey } from './format.js';
 import { loggedExercises } from './session.js';
 
@@ -188,15 +188,16 @@ const minutesOf = (session) => {
 };
 
 /**
- * The workout day to show first: the day of the latest workout, where the
- * program still has that day, and otherwise the first day of the program. A
- * backup from another version of the program may hold days this one has not.
+ * The workout day to show first: the day of the latest workout that belongs to
+ * the program the phone follows, and otherwise that program's first day. The
+ * log may hold days of another program, or of another version of this one.
  */
 export function latestDayId(doc) {
+  const days = programFor(doc.settings).days;
   for (let i = doc.sessions.length - 1; i >= 0; i--) {
-    if (dayById(doc.sessions[i].dayId)) return doc.sessions[i].dayId;
+    if (days.some((day) => day.id === doc.sessions[i].dayId)) return doc.sessions[i].dayId;
   }
-  return DAYS[0].id;
+  return days[0].id;
 }
 
 /** One point per session of a day of the program, oldest first: its volume, sets and length. */

@@ -4,6 +4,7 @@
  */
 
 import { DEFAULT_TINT, DEFAULT_ICON, isTint, isIcon } from './themes.js';
+import { DEFAULT_PROFILE, isProfile } from './program.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -43,6 +44,8 @@ export function defaultSettings() {
     easeIn: true,
     timerSound: true,
     appearance: { tint: DEFAULT_TINT, icon: DEFAULT_ICON },
+    // Which program the phone follows: 'overall' or 'focus'.
+    profile: DEFAULT_PROFILE,
   };
 }
 
@@ -90,6 +93,9 @@ function normalise(doc) {
     tint: isTint(look.tint) ? look.tint : DEFAULT_TINT,
     icon: isIcon(look.icon) ? look.icon : DEFAULT_ICON,
   };
+  // A log from before there was a choice was made on the one program there was, and one that
+  // names a program this version does not have (from a newer one, say) follows it too.
+  d.settings.profile = isProfile(s.profile) ? s.profile : DEFAULT_PROFILE;
   d.setupComplete = doc.setupComplete === undefined ? true : Boolean(doc.setupComplete);
   return d;
 }

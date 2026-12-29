@@ -216,6 +216,15 @@ describe('modules', () => {
     }
   });
 
+  test('the app follows the phone\u2019s own program: no module but the program itself names the days of the brief\u2019s', () => {
+    // DAYS and ROTATION are Overall, kept by name for tests and tools. A screen that used them would show Overall to a phone on Focus.
+    const code = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+    for (const file of MODULES) {
+      if (file === 'program.js') continue;
+      assert.doesNotMatch(code(read(file)), /\b(DAYS|ROTATION)\b/, file);
+    }
+  });
+
   test('the app object names nothing twice, so a piece of state can never take the place of an action', () => {
     // JavaScript allows it without a word: the later one wins, and writing to the field then removes the action.
     const source = read('app.js');

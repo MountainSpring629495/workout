@@ -7,6 +7,7 @@ import { fmtAgo, fmtDate, fmtWeight, localDateKey } from '../format.js';
 import { titleBar, navBar, section, group, row, note, chevron } from './parts.js';
 import { barsEditor, platesEditor, cableEditor, dumbbellEditor, daysEditor, easeInEditor } from './equipment.js';
 import { appearanceRows } from './appearance.js';
+import { profileRow } from './profile.js';
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -204,6 +205,7 @@ export function settingsScreen(app) {
     body: [
       titleBar({ title: 'Settings' }),
       section('Appearance', appearanceRows(app)),
+      section('Program', profileRow(app)),
       section('Equipment', equipmentRows(app)),
       section('Training Days', daysEditor(app)),
       section('Progression', easeInEditor(app), incrementRows(app)),

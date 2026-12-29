@@ -11,7 +11,7 @@
  * deploy: the change to this file is what tells the phone there is an update.
  */
 
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const CACHE = `workout-tracker-${VERSION}`;
 const CACHE_PREFIX = 'workout-tracker-';
 
@@ -24,6 +24,7 @@ const ASSETS = [
   'app.js',
   'charts.js',
   'engine.js',
+  'form.js',
   'format.js',
   'model.js',
   'program.js',
@@ -34,8 +35,10 @@ const ASSETS = [
   'version.js',
   'screens/appearance.js',
   'screens/equipment.js',
+  'screens/formview.js',
   'screens/lift.js',
   'screens/parts.js',
+  'screens/profile.js',
   'screens/program.js',
   'screens/progress.js',
   'screens/settings.js',

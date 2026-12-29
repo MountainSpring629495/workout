@@ -49,6 +49,10 @@
   --text-3: rgba(60, 60, 67, 0.76);
   /* For marks that are not read: arrows, empty circles. Fainter than any text may be. */
   --glyph: rgba(60, 60, 67, 0.32);
+  /* The drawings of the exercises: the far arm and leg, what the figure uses, and the lines of the room. */
+  --form-far: color-mix(in srgb, var(--text) 44%, var(--surface));
+  --form-gear: color-mix(in srgb, var(--text) 24%, var(--surface));
+  --form-light: color-mix(in srgb, var(--text) 15%, var(--surface));
 
   /*
    * The theme. A theme block further down replaces these five.
@@ -1017,7 +1021,7 @@ input:focus-visible { outline: 0; }
 /* A sheet floats clear of the edges, its corners following the screen's. */
 .sheet {
   width: 100%;
-  max-height: 88%;
+  max-height: 90%;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 8px 24px calc(18px + max(0px, var(--safe-bottom) - 8px));
@@ -1033,6 +1037,7 @@ input:focus-visible { outline: 0; }
 .sheet-grip { width: 36px; height: 5px; margin: 0 auto 18px; border-radius: 3px; background: var(--fill-2); }
 .sheet-kicker { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--accent); }
 .sheet-title { margin: 2px 0 8px; font-size: 22px; line-height: 28px; font-weight: 700; }
+.sheet-meta { margin: -4px 0 12px; color: var(--text-2); font-size: 15px; line-height: 20px; font-variant-numeric: tabular-nums; }
 .sheet-text { margin: 0 0 12px; color: var(--text-2); font-size: 16px; line-height: 21px; }
 .sheet-text strong { color: var(--text); }
 .sheet-actions { display: flex; flex-direction: column; gap: 4px; margin-top: 20px; }
@@ -1183,7 +1188,49 @@ input:focus-visible { outline: 0; }
 .ex-meta { margin-top: 2px; font-size: 15px; line-height: 20px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .ex-tools { flex: none; display: flex; margin: -8px -12px 0 0; }
 
-.cues { margin-top: 14px; padding: 14px 16px; border-radius: var(--r-well); background: var(--fill); font-size: 15px; line-height: 20px; }
+/*
+ * Proper form, drawn: a jointed figure in the colour of the text, with what
+ * it lifts in the colour of the theme and what it stands on or pulls against
+ * in grey. The far arm and leg are fainter, as they would be. The shapes are
+ * made, and moved, by form.js.
+ */
+.form { display: block; width: 100%; height: auto; }
+.form * { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.f-floor { stroke: var(--form-light); stroke-width: 1.4; }
+.f-pad { stroke: var(--form-gear); stroke-width: 5.4; }
+.f-pad.is-thin { stroke-width: 3.4; }
+.f-strut, .f-rail { stroke: var(--form-light); stroke-width: 1.6; }
+.f-mat { stroke: var(--form-light); stroke-width: 2.8; }
+.form .f-pulley { fill: var(--form-gear); }
+.f-limb { stroke: var(--text); stroke-width: 6.4; }
+.f-limb.is-far { stroke: var(--form-far); }
+.f-torso { stroke: var(--text); stroke-width: 11.5; }
+.f-torso.is-wide { stroke-width: 21; }
+.f-torso.is-across { stroke: var(--form-far); stroke-width: 12; }
+.form .f-head { fill: var(--text); }
+.form .f-load { fill: var(--accent); }
+.form .f-load.is-line { fill: none; stroke: var(--accent); stroke-width: 4.6; }
+.f-plate { stroke: var(--accent); stroke-width: 3.6; }
+.form .f-hub { fill: var(--accent); }
+.f-cable { stroke: var(--form-far); stroke-width: 1.3; }
+.f-shaft { stroke: var(--form-far); stroke-width: 2.6; }
+/* Both ends of the repetition in one still picture: the far end is the faint one. */
+.form .is-ghost { opacity: 0.26; }
+
+/* In a workout: the drawing beside how the lift is set up. A tap plays it again. */
+.form-well { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 8px 16px 8px 8px; border-radius: var(--r-well); background: var(--fill); }
+.form-well.is-plain { padding: 14px 16px; }
+.form-play { flex: none; display: block; width: 150px; border-radius: 12px; transition: transform 0.2s var(--ease), background 0.2s; }
+button.form-play:active { transform: scale(0.97); background: var(--press); }
+.form-note { display: block; padding-bottom: 4px; text-align: center; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--text-3); }
+.form-setup { min-width: 0; font-size: 13px; line-height: 18px; color: var(--text-2); }
+.form-setup strong { display: block; color: var(--text); }
+/* In a sheet the same well sits under the title, with the cues below it. */
+.sheet .form-well { margin: 4px 0 14px; }
+.swap-figure { float: right; width: 108px; margin: -6px -8px 0 8px; }
+.swap-figure:empty { display: none; }
+
+.cues { margin-top: 10px; padding: 14px 16px; border-radius: var(--r-well); background: var(--fill); font-size: 15px; line-height: 20px; }
 .cues-setup { margin-bottom: 8px; color: var(--text-2); }
 .cues-setup strong { color: var(--text); }
 .cues-list { display: flex; flex-direction: column; gap: 6px; padding-left: 20px; list-style: disc; font-size: 15px; line-height: 20px; }
@@ -1352,6 +1399,46 @@ input:focus-visible { outline: 0; }
 .slot-sub { font-size: 13px; line-height: 18px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .slot-target { flex: none; font-size: 15px; line-height: 20px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .slot-target.is-empty { font-size: 13px; color: var(--text-3); }
+
+/*
+ * Which program to follow: two panes, one of them chosen. The one that is
+ * chosen is ringed in the colour of the theme and its mark is filled in, so
+ * the choice never rests on colour alone.
+ */
+.choices { display: grid; gap: 12px; }
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  width: 100%;
+  padding: 20px 20px 20px 16px;
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: var(--card-edge), var(--card-shadow);
+  text-align: left;
+  transition: transform 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+.choice:active { transform: scale(0.985); }
+.choice.is-on { box-shadow: inset 0 0 0 2px var(--accent), var(--card-shadow); }
+.choice-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--hold);
+  color: var(--accent-ink);
+  transition: background 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+.choice.is-on .choice-mark { background: var(--accent); box-shadow: none; }
+.choice-mark .icon { stroke-width: 2.6; }
+.choice-text { display: flex; flex-direction: column; min-width: 0; }
+.choice-name { font-size: 22px; line-height: 28px; font-weight: 700; }
+.choice-about { margin-top: 4px; font-size: 15px; line-height: 20px; color: var(--text-2); }
+.choice-days { margin-top: 12px; font-size: 15px; line-height: 20px; font-weight: 600; }
+.choice-sets { font-size: 13px; line-height: 18px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------------------------ */
 /* Progress and charts                                                 */

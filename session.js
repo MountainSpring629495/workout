@@ -5,7 +5,7 @@
  */
 
 import * as E from './engine.js';
-import { DAYS, EXERCISES, ROTATION, WEEKLY_TARGET, dayById } from './program.js';
+import { EXERCISES, PROFILES, PROGRAMS, WEEKLY_TARGET, dayById, isProfile, programFor } from './program.js';
 import { localDateKey } from './format.js';
 
 export const slotKey = (dayId, slotIndex) => `${dayId}:${slotIndex}`;
@@ -26,8 +26,34 @@ export function exerciseForSlot(doc, day, slotIndex) {
   return override && override === slot.alternate && isAvailable(doc, override) ? override : slot.exercise;
 }
 
+/** The days of the program this phone follows, in the order they come round. */
+export function daysOf(doc) {
+  return programFor(doc.settings).days;
+}
+
+/** Whether a day belongs to the program this phone follows. */
+export function inProgram(doc, dayId) {
+  return daysOf(doc).some((day) => day.id === dayId);
+}
+
+/** The next workout is always the next in the rotation, whatever the weekday. */
 export function nextDay(doc) {
-  return dayById(ROTATION[doc.rotationIndex % ROTATION.length]);
+  const days = daysOf(doc);
+  return days[doc.rotationIndex % days.length];
+}
+
+/**
+ * Follow another program. The log, the weights and the swaps are kept, and the
+ * new program starts at its first day. Not during a workout: returns false then,
+ * and for a program this version does not have.
+ */
+export function setProfile(doc, profile) {
+  if (!isProfile(profile) || doc.activeSession) return false;
+  if (doc.settings.profile !== profile) {
+    doc.settings.profile = profile;
+    doc.rotationIndex = 0;
+  }
+  return true;
 }
 
 export function completionsOf(doc, dayId) {
@@ -86,14 +112,16 @@ export function dayEstimateMinutes(doc, day) {
  * The log itself is never changed.
  */
 export function repairDoc(doc) {
-  doc.rotationIndex = Number.isInteger(doc.rotationIndex) && doc.rotationIndex >= 0 ? doc.rotationIndex % ROTATION.length : 0;
+  const turns = daysOf(doc).length;
+  doc.rotationIndex = Number.isInteger(doc.rotationIndex) && doc.rotationIndex >= 0 ? doc.rotationIndex % turns : 0;
 
   const active = doc.activeSession;
   if (active) {
-    const day = dayById(active.dayId);
+    // A workout in progress belongs to the program the phone follows, or it cannot be carried on.
+    const day = inProgram(doc, active.dayId) ? dayById(active.dayId) : null;
     const isSet = (s) => s && typeof s === 'object' && Number.isFinite(s.weight) && Number.isFinite(s.reps);
     const isEntry = (e) => e && typeof e === 'object'
-      && Boolean(EXERCISES[e.exerciseId]) && Boolean(day.slots[e.slot])
+      && Object.hasOwn(EXERCISES, e.exerciseId) && Number.isInteger(e.slot) && e.slot >= 0 && e.slot < day.slots.length
       && e.prescribed && [e.prescribed.sets, e.prescribed.lo, e.prescribed.hi, e.prescribed.rest].every(Number.isFinite)
       && Array.isArray(e.sets) && e.sets.length > 0 && e.sets.every(isSet)
       && Array.isArray(e.warmups) && e.warmups.every(isSet);
@@ -343,7 +371,7 @@ export function finishSession(doc, nowIso) {
     })),
   };
   doc.sessions.push(session);
-  doc.rotationIndex = (doc.rotationIndex + 1) % ROTATION.length;
+  doc.rotationIndex = (doc.rotationIndex + 1) % daysOf(doc).length;
   return session;
 }
 
@@ -457,14 +485,18 @@ export function trendSeries(doc, exerciseId, metric = 'e1rm') {
   return out;
 }
 
-/** Exercises that have at least one logged set, in program order. */
+/**
+ * Exercises that have at least one logged set, in program order: the program the
+ * phone follows first, then anything logged under another one.
+ */
 export function loggedExercises(doc) {
   const seen = new Set();
   for (const session of doc.sessions) {
     for (const entry of session.entries) if (entry.sets.length) seen.add(entry.exerciseId);
   }
   const ordered = [];
-  for (const day of DAYS) {
+  const others = PROFILES.map((id) => PROGRAMS[id].days).filter((days) => days !== daysOf(doc)).flat();
+  for (const day of [...daysOf(doc), ...others]) {
     for (const slot of day.slots) {
       for (const id of [slot.exercise, slot.alternate]) {
         if (id && seen.has(id) && !ordered.includes(id)) ordered.push(id);
@@ -479,7 +511,7 @@ export function weeklyGroupSets(doc, weekStartKey) {
   const sessions = doc.sessions.map((s) => ({ dateKey: localDateKey(s.startedAt), entries: s.entries }));
   const done = E.weeklySetsByGroup(sessions, weekStartKey, (id) => EXERCISES[id]?.group);
   const planned = {};
-  for (const day of DAYS) {
+  for (const day of daysOf(doc)) {
     for (const slot of day.slots) {
       const group = EXERCISES[slot.exercise].group;
       planned[group] = (planned[group] || 0) + slot.sets;

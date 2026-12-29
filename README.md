@@ -1,6 +1,6 @@
 # Workout tracker
 
-An offline workout tracker that runs as a Home Screen web app on an iPhone. It prescribes a fixed four-day program, records every set, decides when to add weight, and shows progress after each workout and on a dashboard.
+An offline workout tracker that runs as a Home Screen web app on an iPhone. It prescribes a four-day program (one of two, chosen at set-up), shows how each lift is done, records every set, decides when to add weight, and shows progress after each workout and on a dashboard.
 
 Everything happens on the phone. There is no account, no server and no analytics, and the app makes no request to any other site: the page's Content Security Policy allows only its own address, and the tests fail if anything tries.
 
@@ -14,12 +14,13 @@ Plain HTML, CSS and JavaScript modules. No build step and no run-time dependenci
 |---|---|
 | `index.html`, `styles.css` | The page and its styles |
 | `engine.js` | The calculation rules: loadable weights, progression, warm-ups, records, weeks and streaks. No screen, storage or clock |
-| `program.js` | The four days, their exercises, setup lines and technique cues |
+| `program.js` | The two programs (Overall and Focus): their days, exercises, setup lines and technique cues |
+| `form.js` | The drawing of every exercise: a jointed figure and the two ends of one repetition. No screen and no clock |
 | `model.js`, `storage.js` | The stored document, its checks and migrations, and reading and writing it on the phone |
 | `session.js` | A workout in progress: sets, rest timer, swaps, finishing |
 | `analytics.js` | The figures on the Progress tab, worked out from the log. No screen, storage or clock |
 | `themes.js` | The colour themes and Home Screen icons that can be chosen, by name |
-| `app.js`, `ui.js`, `screens/` | The screens and what they do |
+| `app.js`, `ui.js`, `screens/` | The screens and what they do. `screens/formview.js` puts the drawings on the page and moves them; `screens/profile.js` is the choice of program |
 | `charts.js`, `format.js` | The dashboard's charts and the words and numbers on screen |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline use and the Home Screen icons |
 | `version.js` | The app version shown in Settings |
@@ -44,6 +45,16 @@ Nothing uses `position: fixed` (a test forbids it), and nothing sticks to the to
 
 **The strip at the top of a Home Screen app.** Opened from the Home Screen of an iPhone, the page is laid out below the status bar, with no inset of its own to keep clear of. From iOS 26.1 the phone also lays a fade of its own over the first few pixels of the page, on top of whatever is drawn there, and a page has no way to switch that off. So nothing is put there: when the phone says the app was opened from its Home Screen (`navigator.standalone`, which only iOS has), the app marks the page (`data-home="ios"`) and the styles start every screen, and every bar, 20 pixels lower (`--edge-gap`, which is part of `--safe-top`). In a browser the gap is zero. Version 1.3.0 did not leave it, and the date at the top of Today was cut into.
 
+### Proper form, drawn
+
+Every exercise has a drawing of how it moves: a jointed figure in the colour of the text, what it lifts in the colour of the theme, and what it stands on or pulls against in grey. It is shown beside the set-up line on the open exercise of a workout, in the exercise sheet of the Program tab, and beside an alternate before a swap.
+
+When a drawing comes onto the screen it goes through the repetition three times and then rests at the start, so nothing moves for longer than it takes to show the lift. A tap plays it again. With Reduce Motion on, nothing moves at all: both ends of the repetition are shown in one still picture, the far end faint.
+
+The drawings are original and are made in the app, with no pictures to download. `form.js` holds a figure with fixed bone lengths and, for each exercise, where the repetition starts and where it turns round: where the hips are, how far the back leans, and where the hands and feet are (the elbows and knees are worked out), or the angles of a limb outright. The figure is posed at any point between the two. Most lifts are seen from the side; raises, pull-ups and pulldowns from the front; the Pallof press from above. `tests/form.test.js` holds every one of them to the same rules through the whole movement: a hand never leaves its bar, a planted foot never slides, no bone stretches, nobody sinks into the floor, and a Smith bar only moves along its rail.
+
+They show the shape of the movement, not anatomy, and like the cues they are drafts that no coach has checked.
+
 ### Themes
 
 Settings, Theme offers ten colours: green, teal, blue, indigo, purple, pink, red, orange, gold and graphite. `themes.js` lists them and `styles.css` has a block for each, with its accent for a light page, its accent for a dark page, and the two colours of the light behind everything. The choice is kept with the settings and is an attribute on the page (`data-tint`); the styles do the rest.
@@ -60,6 +71,31 @@ The phone takes a web app's icon at the moment the app is added to the Home Scre
 - **From an app already on the Home Screen**, it is a move: export a backup, open the app's link in Safari (the screen copies it, with the icon in it as `?icon=<id>`), add it to the Home Screen, restore the backup in the new copy, and remove the old one. The new icon is a second copy of the app and starts empty, which is why the log goes across as a backup.
 
 An address that carries `?icon=<id>` sets that icon and, in a browser, opens on the screen that shows how to add the app.
+
+## Overall or Focus
+
+A phone follows one of two programs. Set-up asks which, straight after Get Started, and Settings, Profile changes it later.
+
+- **Overall** is the program of the brief: Upper A, Lower A, Upper B, Lower B, with every muscle group trained twice a week. 62 working sets a week.
+- **Focus** puts the glutes first, on the same rack and under the same rules: Glutes A, Upper, Glutes B, Glutes C. 54 working sets a week, 20 of them for the glutes and hamstrings against 9 in Overall, with shoulders and back on two days.
+
+| Day | Exercises (sets x reps) |
+|---|---|
+| Glutes A | Smith Hip Thrust 3 x 8-12, Barbell Romanian Deadlift 3 x 8-12, Smith Split Squat 2 x 8-12 per side, Side-Lying Leg Raise 2 x 12-20 per side, Hanging Knee Raise 2 x 8-15 |
+| Upper | Seated Smith Shoulder Press 3 x 8-12, Lat Pulldown 3 x 8-12, Seated Cable Row 3 x 8-12, Incline Smith Press 2 x 8-12, Cable Lateral Raise 3 x 12-15 per side, Face Pull 2 x 12-15 |
+| Glutes B | Smith Squat 3 x 8-12, Cable Pull-Through 3 x 10-15, Smith Reverse Lunge 2 x 8-12 per side, Single-Leg Glute Bridge 2 x 10-15 per side, Pallof Press 2 x 10-12 per side |
+| Glutes C | Smith Hip Thrust 3 x 8-12, Cable Pull-Through 2 x 10-15, Side-Lying Leg Raise 2 x 12-20 per side, Cable Lateral Raise 3 x 12-15 per side, Lat Pulldown 2 x 8-12, Hanging Knee Raise 2 x 8-15 |
+
+Focus is a draft of this app's, not part of the brief and not checked by a coach. What it rests on:
+
+- Hip thrusts and squats built the glutes about equally in untrained people over nine weeks, and the squat built more thigh ([Plotkin and others, 2023](https://pubmed.ncbi.nlm.nih.gov/37877099/)). Focus has both, and leads two of its three days with the thrust.
+- More weekly sets for a muscle bring more growth, a relationship established up to about ten sets a week ([Schoenfeld, Ogborn and Krieger, 2017](https://doi.org/10.1080/02640414.2016.1210197)). Focus gives the glutes and hamstrings twenty, and ease-in halves the first two weeks of it.
+- Raising the leg while lying on the side, and squatting on one leg, were among the exercises that worked the gluteus medius hardest when its activity was measured ([a 2011 study of rehabilitation exercises](https://pubmed.ncbi.nlm.nih.gov/22034614/)). That is the muscle at the upper side of the hip, and Focus has a side-lying raise and two single-leg lifts for it.
+- Training the middle does not take fat off the middle: six weeks of abdominal exercise changed neither waist nor abdominal fat ([Vispute and others, 2011](https://pubmed.ncbi.nlm.nih.gov/21804427/)). So Focus makes no claim about the waist. It trains the trunk to hold still (knee raises, the Pallof press) and builds the hips, the shoulders and the back.
+
+Both programs obey the same rules, and tests hold them to it: compound lifts first at 3 x 8-12, a lift that comes up twice keeps one rep range because it has one record, and no day needs dumbbells, which come in only as alternates.
+
+Changing the program keeps everything that has been logged. A lift that is in both (twelve are) carries its weights across, the new program starts at its first day, and the workouts of the other program stay in Progress. It cannot be changed in the middle of a workout. The choice is part of the stored document (`settings.profile`), so it travels with a backup; a log from before there was a choice follows Overall.
 
 ## What the Progress tab shows
 
@@ -92,13 +128,13 @@ The app is then at `http://localhost:4173`. The server behind that command takes
 npm test
 ```
 
-Unit tests: every worked example and rule of the calculation engine, the program, a workout from start to finish, the stored document, the figures on the Progress tab, the themes (every one of them readable, light and dark), the wording, and checks on the files themselves (the offline file list is complete, every icon is there, the versions agree, every address is relative, nothing can call another site, the fonts are the phone's own, nothing personal is in the repository).
+Unit tests: every worked example and rule of the calculation engine, both programs, the change from one to the other, the drawing of every exercise through its whole movement, a workout from start to finish, the stored document, the figures on the Progress tab, the themes (every one of them readable, light and dark), the wording, and checks on the files themselves (the offline file list is complete, every icon is there, the versions agree, every address is relative, nothing can call another site, the fonts are the phone's own, nothing personal is in the repository).
 
 ```
 npm run test:ui
 ```
 
-Drives the whole app in a browser set up like the phone: 402 by 874, device scale 3, touch. It goes through first-run setup, a full workout, the summary, the dashboard and a lift's own screen, a change of theme and of icon, resuming after a reload, backup and restore, dark mode, a notch and a Home indicator (on a tab and on a pushed screen), the strip left empty at the top of an app on an iPhone's Home Screen, working with the server gone, and installing an update. It fails on any request that leaves the app's own address, and on any control smaller than 44 by 44.
+Drives the whole app in a browser set up like the phone: 402 by 874, device scale 3, touch. It goes through first-run setup with its choice of program, a full workout, the drawings (moving, at rest, and still for Reduce Motion), a change of program and back, the summary, the dashboard and a lift's own screen, a change of theme and of icon, resuming after a reload, backup and restore, dark mode, a notch and a Home indicator (on a tab and on a pushed screen), the strip left empty at the top of an app on an iPhone's Home Screen, working with the server gone, and installing an update. It fails on any request that leaves the app's own address, and on any control smaller than 44 by 44.
 
 It uses a Chromium-family browser already on the computer and downloads nothing: Edge or Chrome, or on Windows the WebView2 runtime when neither can be started.
 
@@ -134,6 +170,7 @@ The first fetches Playwright's library, the one development-only package in `pac
 6. Look at the tab bar and the status area in light and in dark. The first line of every screen, and the buttons in a bar, should be whole and sharp: nothing cut into or blurred by the fade under the status bar.
 7. In Settings, under "On This Phone", check that Storage reads "Protected" and note what Screen reads. The app is drawn for 402 by 874.
 8. Choose another icon under Settings, App Icon, follow the steps on that screen, and check that the Home Screen shows it.
+9. Open an exercise in a workout and watch its drawing: it should play three times and rest, play again at a tap, and stay sharp while it moves.
 
 ## Publish it
 
@@ -163,8 +200,10 @@ The phone finds the new version the next time the app is opened with a connectio
 
 Edit `program.js`, then run `npm run cues` to rewrite `CUES.md`. A test fails while the two disagree.
 
+A new exercise also needs its drawing in `form.js`: a test fails until it has one, and until the figure holds together through the movement. To look at the drawings while changing them, pose one with `formParts(id, u)` for `u` from 0 to 1.
+
 The log stores each exercise by its id. Changing a name, a setup line or a cue is safe. Changing or removing an id leaves the old workouts in the log and on their summaries, but takes that exercise off the dashboard and starts its progression again under the new id.
 
 ## Data
 
-One versioned JSON document in the phone's IndexedDB, written after every change, with the previous good copy kept beside it. `model.js` checks and migrates it; a backup is the same document as a file. The choice of theme and icon is part of it (`settings.appearance`), so it travels with a backup. A new set-up starts with the weights of a pair of Bowflex SelectTech 552 dumbbells; a document from before that keeps whatever list it had. Removing the Home Screen icon removes the data, so the app asks for a backup after every fourth workout.
+One versioned JSON document in the phone's IndexedDB, written after every change, with the previous good copy kept beside it. `model.js` checks and migrates it; a backup is the same document as a file. The choice of theme and icon is part of it (`settings.appearance`), and so is the program the phone follows (`settings.profile`), so both travel with a backup. A new set-up starts with the weights of a pair of Bowflex SelectTech 552 dumbbells; a document from before that keeps whatever list it had. Removing the Home Screen icon removes the data, so the app asks for a backup after every fourth workout.
