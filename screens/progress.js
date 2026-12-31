@@ -2,15 +2,17 @@
  * Progress: the dashboard of section 12 of the brief, and what stands behind it.
  *
  * It is in four views, so that no one of them is long: an overview of the
- * week and the habit, the lifts, the training load, and the records. Every
- * chart has a tap tooltip and a table, and volume is only ever compared like
- * with like (see analytics.js).
+ * week and the habit, the lifts, the training load, and the records. They
+ * lie side by side: a tap on the control at the top goes to one, and a swipe
+ * left or right turns to the next, the page following the finger. Every chart
+ * has a tap tooltip and a table, and volume is only ever compared like with
+ * like (see analytics.js).
  */
 
-import { h, icon, segmented } from '../ui.js';
+import { h, icon, segmented, lessMotion } from '../ui.js';
 import * as S from '../session.js';
 import * as A from '../analytics.js';
-import { EXERCISES, GROUPS, dayById } from '../program.js';
+import { EXERCISES, GROUPS } from '../program.js';
 import { fmtDate, fmtMinutes, fmtNumber, fmtWeight, fmtPct, plural, lb, setsText, recordText, dateFromKey, localDateKey } from '../format.js';
 import { lineChart, barChart, weekStrip, columnChart, mixBar, sparkline, dataTable, chartCard } from '../charts.js';
 import { titleBar, navBar, section, chevron, delta, note } from './parts.js';
@@ -60,7 +62,7 @@ function weekTile(week, now) {
   const left = Math.max(0, week.target - week.thisWeek);
   return h('section', { class: 'card stat', key: 'stat-week' },
     h('p', { class: 'card-label' }, 'This Week'),
-    h('p', { class: 'stat-value' }, h('span', { class: 'stat-num' }, String(week.thisWeek)), ` of ${week.target} sessions`),
+    h('p', { class: 'stat-value' }, h('span', { class: 'stat-num' }, String(week.thisWeek)), ` of ${week.target} ${week.target === 1 ? 'session' : 'sessions'}`),
     h('p', { class: 'stat-sub' }, icon('bolt', 16), streak, left === 0 ? ' \u00b7 week complete' : ` \u00b7 ${left} to go`),
     h('div', { class: 'kpis' },
       kpi('Sets', String(now.sets)),
@@ -135,14 +137,16 @@ function consistencyCard(app, week, habit, width) {
   return chartCard({
     key: 'chart-weeks',
     title: 'Consistency',
-    subtitle: `Last 12 weeks \u00b7 ${met} with all ${week.target} sessions`,
+    subtitle: `Last 12 weeks \u00b7 ${met} with ${week.target === 1 ? 'a session' : `all ${week.target} sessions`}`,
     tableOn: app.ui.progress.table.weeks,
     onToggleTable: toggleTable(app, 'weeks'),
     chart: () => weekStrip({ weeks, width, target: week.target, describe: `Sessions per week over the last 12 weeks. ${met} weeks met the target of ${week.target}.` }),
     legend: [
       h('div', { class: 'legend' },
         h('span', { class: 'legend-item' }, 'Sessions'),
-        [0, 1, 2, 3, 4].map((n) => h('span', { class: 'legend-item' }, h('span', { class: `key wk-${n}` }), n === 4 ? '4+' : String(n)))),
+        // Five shades, from no sessions to every session of the program. With four sessions to a week each shade is a number.
+        [0, 1, 2, 3, 4].map((n) => h('span', { class: 'legend-item' }, h('span', { class: `key wk-${n}` }),
+          week.target === 4 ? (n === 4 ? '4+' : String(n)) : n === 0 ? '0' : n === 4 ? `${week.target}+` : null))),
       h('div', { class: 'stats' },
         statItem('Streak', weeksText(habit.streak)),
         statItem('Longest', weeksText(habit.longest)),
@@ -168,7 +172,7 @@ function sessionRow(app, session) {
     onclick: () => app.go({ name: 'summary', id: session.id }),
   },
   h('span', { class: 'row-text' },
-    h('span', { class: 'row-title' }, dayById(session.dayId)?.name || session.dayId),
+    h('span', { class: 'row-title' }, S.dayNameOf(app.doc, session)),
     h('span', { class: 'row-sub' }, `${fmtDate(session.startedAt)} \u00b7 ${fmtMinutes(sum.minutes)} \u00b7 ${sum.done} sets`)),
   chevron());
 }
@@ -314,7 +318,10 @@ function volumeCard(app, width, fromKey) {
   const doc = app.doc;
   const view = app.ui.progress;
   const dayId = S.inProgram(doc, view.dayId) ? view.dayId : A.latestDayId(doc);
-  const day = dayById(dayId);
+  const day = S.dayById(doc, dayId);
+  const days = S.daysOf(doc);
+  // Up to four short names fit side by side. More days than that, or longer names, are chosen from a list.
+  const wide = days.length > 4 || days.reduce((n, d) => n + d.name.length, 0) > 30;
   const all = A.dayVolumeSeries(doc, dayId);
   const series = fromKey ? all.filter((p) => p.key >= fromKey) : all;
   const points = series.map((p) => ({
@@ -340,11 +347,19 @@ function volumeCard(app, width, fromKey) {
     key: 'chart-volume',
     title: 'Workout Volume',
     subtitle: 'Weight \u00d7 reps, each workout against its own earlier sessions',
-    controls: h('div', { class: 'chart-controls' }, segmented({
-      name: 'day', label: 'Workout', value: dayId,
-      options: S.daysOf(doc).map((d) => ({ value: d.id, label: d.name })),
-      onChange: (id) => app.view((ui) => { ui.progress.dayId = id; }),
-    })),
+    controls: h('div', { class: 'chart-controls' }, wide
+      ? h('label', { class: 'select', dataset: { select: 'day' } },
+        h('span', { class: 'sr-only' }, 'Workout'),
+        h('select', {
+          value: dayId, 'aria-label': 'Workout',
+          onchange: (event) => { const id = event.currentTarget.value; app.view((ui) => { ui.progress.dayId = id; }); },
+        }, days.map((d) => h('option', { value: d.id }, d.name))),
+        icon('down', 16))
+      : segmented({
+        name: 'day', label: 'Workout', value: dayId,
+        options: days.map((d) => ({ value: d.id, label: d.name })),
+        onChange: (id) => app.view((ui) => { ui.progress.dayId = id; }),
+      })),
     tableOn: view.table.volume,
     onToggleTable: toggleTable(app, 'volume'),
     empty: points.length ? null : all.length ? `No ${day.name} in this period. Choose a longer one.` : `No ${day.name} logged yet.`,
@@ -495,6 +510,106 @@ function recordsView(app, records, todayKey) {
 /* The tab, and the list of every workout                              */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Turning from one view to the next with a finger.
+ *
+ * Only the view that is open is on the page until a sideways drag begins.
+ * Then its neighbours are drawn beside it and the three move together with
+ * the finger. Let go and the nearest one settles into place. A drag that
+ * starts on a chart is left to the chart, which is stroked along to read it,
+ * and one that goes up or down is the page scrolling.
+ */
+const GAP = 16;
+const turn = { state: 'idle', pointer: null, x: 0, y: 0, dx: 0, width: 1, speed: 0, at: 0, last: 0, to: 0, token: 0 };
+
+/** For the tests: where a turn of the page stands. */
+export const pagerState = () => turn.state;
+
+/** Forget a turn of the page that was under way: the screen it was on has been left. */
+export function resetPager() {
+  if (turn.state !== 'idle') Object.assign(turn, { state: 'idle', pointer: null, dx: 0, token: turn.token + 1 });
+}
+
+function place(pager) {
+  const track = pager.firstElementChild;
+  if (track) track.style.transform = `translateX(${turn.dx}px)`;
+  const views = document.querySelector('.views');
+  if (views) views.style.setProperty('--drag', String(-turn.dx / turn.width));
+}
+
+function pagerHandlers(app, index) {
+  const lastIndex = VIEWS.length - 1;
+
+  const commit = (token) => {
+    if (token !== turn.token || turn.state !== 'settle') return;
+    const to = turn.to;
+    Object.assign(turn, { state: 'idle', pointer: null, dx: 0 });
+    app.view((ui) => { ui.progress.view = VIEWS[to].value; });
+  };
+
+  const finish = (event, cancelled) => {
+    if (event.pointerId !== turn.pointer) return;
+    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* it was never held */ }
+    if (turn.state !== 'drag') { Object.assign(turn, { state: 'idle', pointer: null }); return; }
+    const way = turn.dx < 0 ? 1 : -1;
+    // A flick is a finger still moving as it lifts. One that moved and then rested has no speed left.
+    const speed = event.timeStamp - turn.last > 90 ? 0 : turn.speed;
+    const far = Math.abs(turn.dx) > turn.width * 0.28 || (Math.abs(speed) > 0.45 && Math.sign(speed) === Math.sign(turn.dx));
+    const to = !cancelled && far && index + way >= 0 && index + way <= lastIndex ? index + way : index;
+    const token = turn.token + 1;
+    Object.assign(turn, { state: 'settle', to, token, dx: to === index ? 0 : -way * turn.width });
+    // Drawn again, the page slides the rest of the way; when it gets there the view it shows becomes the open one.
+    app.render();
+    setTimeout(() => commit(token), lessMotion() ? 0 : 460);
+  };
+
+  return {
+    onpointerdown: (event) => {
+      // A press that was never followed up (a mouse let go off the page) is forgotten when the next one comes.
+      if (turn.state === 'watch') Object.assign(turn, { state: 'idle', pointer: null });
+      if (turn.state !== 'idle' || event.button > 0 || event.isPrimary === false) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && target.closest('.plot, .table-wrap, .segmented, .select, input')) return;
+      Object.assign(turn, {
+        state: 'watch', pointer: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, speed: 0,
+        at: event.clientX, last: event.timeStamp, width: event.currentTarget.clientWidth + GAP,
+      });
+    },
+    onpointermove: (event) => {
+      if (event.pointerId !== turn.pointer) return;
+      // A mouse that moves with no button held is not dragging anything, whatever it did before.
+      if (event.pointerType === 'mouse' && event.buttons === 0) {
+        if (turn.state === 'drag') finish(event, true); else Object.assign(turn, { state: 'idle', pointer: null });
+        return;
+      }
+      if (turn.state === 'watch') {
+        const dx = event.clientX - turn.x;
+        const dy = event.clientY - turn.y;
+        if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) { Object.assign(turn, { state: 'idle', pointer: null }); return; }
+        if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+        // It is a turn of the page. It starts from here, so the page does not jump to the finger.
+        Object.assign(turn, { state: 'drag', x: event.clientX });
+        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* not a pointer that can be held */ }
+        app.render();
+      }
+      if (turn.state !== 'drag') return;
+      let dx = event.clientX - turn.x;
+      // Nothing lies that way: it gives a little, and comes back.
+      if ((dx > 0 && index === 0) || (dx < 0 && index === lastIndex)) dx *= 0.28;
+      const dt = event.timeStamp - turn.last;
+      if (dt > 0) turn.speed = (event.clientX - turn.at) / dt;
+      Object.assign(turn, { dx, at: event.clientX, last: event.timeStamp });
+      place(event.currentTarget);
+    },
+    onpointerup: (event) => finish(event, false),
+    onpointercancel: (event) => finish(event, true),
+    onlostpointercapture: (event) => { if (turn.state === 'drag') finish(event, true); },
+    ontransitionend: (event) => {
+      if (turn.state === 'settle' && event.target === event.currentTarget.firstElementChild && event.propertyName === 'transform') commit(turn.token);
+    },
+  };
+}
+
 export function progressScreen(app) {
   const doc = app.doc;
   const now = app.now();
@@ -502,31 +617,49 @@ export function progressScreen(app) {
   const week = S.weekOverview(doc, now);
   const width = app.chartWidth();
   const view = VIEWS.some((v) => v.value === app.ui.progress.view) ? app.ui.progress.view : 'overview';
+  const index = VIEWS.findIndex((v) => v.value === view);
   const fromKey = A.rangeFrom(app.ui.progress.range, todayKey);
   const records = S.allRecords(doc);
 
-  let content;
-  if (view === 'lifts') content = liftsView(app, width, fromKey);
-  else if (view === 'training') content = trainingView(app, week, todayKey, width, fromKey);
-  else if (view === 'records') content = recordsView(app, records, todayKey);
-  else {
-    content = [
+  const contentOf = (id) => {
+    if (id === 'lifts') return liftsView(app, width, fromKey);
+    if (id === 'training') return trainingView(app, week, todayKey, width, fromKey);
+    if (id === 'records') return recordsView(app, records, todayKey);
+    return [
       weekTile(week, A.thisWeek(doc, todayKey, records)),
       highlightsCard(app, A.highlights(doc, todayKey, records)),
       consistencyCard(app, week, A.consistency(doc, todayKey), width),
       recentCard(app),
     ];
-  }
+  };
+
+  // While the page is being turned, the views on either side are there too, out of reach of everything but the eye.
+  const turning = turn.state === 'drag' || turn.state === 'settle';
+  const beside = (at, where) => (turning && VIEWS[at]
+    ? h('div', { class: `view view-${VIEWS[at].value} is-${where}`, key: `view-${VIEWS[at].value}`, 'aria-hidden': 'true', inert: true }, contentOf(VIEWS[at].value))
+    : null);
 
   return {
     bar: navBar({ title: 'Progress', large: true }),
     body: [
       titleBar({ title: 'Progress', eyebrow: `${doc.sessions.length} ${doc.sessions.length === 1 ? 'workout' : 'workouts'} logged` }),
-      h('div', { class: 'views', key: 'views' }, segmented({
+      h('div', {
+        class: `views${turn.state === 'drag' ? ' is-dragging' : ''}`, key: 'views',
+        style: { '--drag': turning ? String(-turn.dx / turn.width) : '0' },
+      }, segmented({
         name: 'view', label: 'Progress view', value: view, options: VIEWS,
-        onChange: (value) => app.view((ui) => { ui.progress.view = value; }),
+        // A tap on the control always works, bar while a turn of the page is in the hand or settling.
+        onChange: (value) => {
+          if (turn.state === 'drag' || turn.state === 'settle') return;
+          resetPager();
+          app.view((ui) => { ui.progress.view = value; });
+        },
       })),
-      h('div', { class: `view view-${view}`, key: `view-${view}` }, content),
+      h('div', { class: `pager${turn.state === 'settle' ? ' is-settling' : ''}${turn.state === 'drag' ? ' is-dragging' : ''}`, key: 'pager', ...pagerHandlers(app, index) },
+        h('div', { class: 'pager-track', style: turning ? { transform: `translateX(${turn.dx}px)` } : null },
+          beside(index - 1, 'prev'),
+          h('div', { class: `view view-${view}`, key: `view-${view}` }, contentOf(view)),
+          beside(index + 1, 'next'))),
     ],
   };
 }

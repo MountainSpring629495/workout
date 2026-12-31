@@ -2,21 +2,25 @@
 
 import { h, icon, openSheet, toast } from '../ui.js';
 import * as S from '../session.js';
-import { EXERCISES, LOAD_LABEL, dayById, programFor } from '../program.js';
+import { EXERCISES, LOAD_LABEL } from '../program.js';
 import { fmtClock, fmtMinutes, lb, setsText, breakdownText, fmtDate } from '../format.js';
 import * as E from '../engine.js';
-import { titleBar, navBar, chevron, note } from './parts.js';
+import { titleBar, navBar, chevron, note, group, row, section } from './parts.js';
 import { formFigure, formWell } from './formview.js';
+import { profileRow, editProgram } from './profile.js';
+import { openLibrary } from './library.js';
 
 function targetText(plan) {
   if (plan.exercise.load === 'bodyweight') return 'Bodyweight';
+  // Nothing can be loaded for it: only a dumbbell lift with no dumbbells listed.
+  if (plan.start == null) return 'Needs dumbbells';
   return plan.target != null ? lb(plan.target) : 'No target yet';
 }
 
 function exerciseSheet(app, dayId, slotIndex) {
   openSheet((close) => {
     const doc = app.doc;
-    const day = dayById(dayId);
+    const day = S.dayById(doc, dayId);
     const plan = S.planSlot(doc, day, slotIndex);
     const ex = plan.exercise;
     const { sets, lo, hi, rest } = plan.prescribed;
@@ -24,12 +28,14 @@ function exerciseSheet(app, dayId, slotIndex) {
     const meta = `${sets} \u00d7 ${lo}\u2013${hi}${ex.perSide ? ' per side' : ''} \u00b7 Rest ${fmtClock(rest)} \u00b7 ${LOAD_LABEL[ex.load]}`;
     const facts = [];
     if (ex.load !== 'bodyweight') {
-      if (plan.target != null) {
-        const how = breakdownText(E.plateBreakdown(ex.load, plan.target, doc.settings));
+      if (plan.target != null && plan.start != null) {
+        const how = breakdownText(E.plateBreakdown(ex.load, plan.target, doc.settings), ex.one);
         facts.push(['Target', how ? `${lb(plan.target)} \u00b7 ${how}` : lb(plan.target)]);
         if (plan.step.atMax) facts.push(['Goal', 'The heaviest weight you can load, so add reps']);
         else if (plan.step.stepTooLarge) facts.push(['Goal', `Next weight up is ${lb(plan.step.W2)}, too big a jump. Smaller plates would help.`]);
         else facts.push(['Goal', `${plan.step.repGoal} reps on every set, then ${lb(plan.step.W2)}`]);
+      } else if (plan.start == null) {
+        facts.push(['Target', 'No dumbbells are listed. Add yours in Settings, under Equipment.']);
       } else {
         facts.push(['Target', 'Set by your first session']);
       }
@@ -81,7 +87,7 @@ function dayCard(app, day, isNext) {
       h('div', { class: 'day-title' },
         h('h2', { class: 'day-name' }, day.name),
         isNext ? h('span', { class: 'pill is-on' }, 'Next') : null),
-      h('p', { class: 'card-sub' }, `${day.focus} \u00b7 ${sets} sets \u00b7 about ${fmtMinutes(S.dayEstimateMinutes(app.doc, day))}`)),
+      h('p', { class: 'card-sub' }, `${day.focus} \u00b7 ${sets} ${sets === 1 ? 'set' : 'sets'} \u00b7 about ${fmtMinutes(S.dayEstimateMinutes(app.doc, day))}`)),
     h('ol', { class: 'slots' }, plan.map((p, i) => h('li', null,
       h('button', { class: 'slot', type: 'button', dataset: { slot: i }, onclick: () => exerciseSheet(app, day.id, i) },
         h('span', { class: 'slot-text' },
@@ -92,17 +98,24 @@ function dayCard(app, day, isNext) {
 }
 
 export function programScreen(app) {
-  const program = programFor(app.doc.settings);
+  const program = S.programOf(app.doc);
   const next = S.nextDay(app.doc);
   const easing = app.doc.settings.easeIn && program.days.some((day) => S.completionsOf(app.doc, day.id) < 2);
+  // Only a place that has an alternate has one to show.
+  const swaps = program.days.some((day) => day.slots.some((slot) => slot.alternate));
   return {
     bar: navBar({ title: 'Program', large: true }),
     body: [
       titleBar({ title: 'Program', eyebrow: program.eyebrow }),
       program.days.map((day) => dayCard(app, day, day.id === next.id)),
       h('div', { class: 'page-notes' },
-        note(`${program.note} Tap an exercise for its cues, its target and its alternate.`),
+        note(`${program.note} Tap an exercise for its cues${swaps ? ', its target and its alternate' : ' and its target'}.`),
         easing ? note('Ease-in is on: until a day has been done twice, its 3-set exercises show 2 sets.') : null),
+      // The way to another program, to change this one where it is the owner's own, and to the library.
+      section(null, group(
+        profileRow(app),
+        program.custom ? row({ title: `Edit ${program.name}`, lead: icon('edit', 24), action: 'edit-program', onClick: () => editProgram(app, program.id) }) : null,
+        row({ title: 'Exercise Library', lead: icon('library', 24), action: 'library', onClick: () => openLibrary(app) }))),
     ],
   };
 }

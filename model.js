@@ -5,6 +5,7 @@
 
 import { DEFAULT_TINT, DEFAULT_ICON, isTint, isIcon } from './themes.js';
 import { DEFAULT_PROFILE, isProfile } from './program.js';
+import { EXERCISES, isExercise } from './exercises.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -31,6 +32,115 @@ export function dumbbellPreset(list) {
   return DUMBBELL_PRESETS.find((preset) => preset.weights.length === sorted.length && preset.weights.every((w, i) => w === sorted[i])) || null;
 }
 
+/**
+ * The owner's own programs. A program is kept only whole: a name, one to
+ * seven days, and at least one exercise in every day. Its id is "my" and a
+ * number, and the id of each of its days is that and another number, so no
+ * day of one program is ever taken for a day of another, built-in or not.
+ */
+export const PROGRAM_LIMITS = { programs: 12, days: 7, slots: 14, name: 40, dayName: 24, sets: [1, 8], reps: [1, 60], rest: [15, 600] };
+
+const PROGRAM_ID = /^my[1-9]\d{0,5}$/;
+const DAY_ID = /^my[1-9]\d{0,5}-[1-9]\d{0,5}$/;
+
+export const isProgramId = (id) => typeof id === 'string' && PROGRAM_ID.test(id);
+
+const whole = (value, [lo, hi], fallback) => (Number.isInteger(value) && value >= lo && value <= hi ? value : fallback);
+const words = (value, most) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, most) : '');
+
+/** One place in a day, made safe: an exercise the app knows, with sets, a rep range and a rest it can work with. Null for anything else. */
+export function cleanSlot(value) {
+  if (!value || typeof value !== 'object' || !isExercise(value.exercise)) return null;
+  const [sets, lo, hi, rest] = EXERCISES[value.exercise].plan;
+  const slot = {
+    exercise: value.exercise,
+    sets: whole(value.sets, PROGRAM_LIMITS.sets, sets),
+    lo: whole(value.lo, PROGRAM_LIMITS.reps, lo),
+    hi: whole(value.hi, PROGRAM_LIMITS.reps, hi),
+    rest: whole(value.rest, PROGRAM_LIMITS.rest, rest),
+    alternate: isExercise(value.alternate) && value.alternate !== value.exercise ? value.alternate : null,
+  };
+  // The engine reads the range as "from lo to hi": one that does not rise is put back to the exercise's own.
+  if (!(slot.lo < slot.hi)) { slot.lo = lo; slot.hi = hi; }
+  return slot;
+}
+
+/**
+ * The places of one day, made safe. A day holds a lift once, because a lift
+ * has one record of its weights: a second place for it is left out, and an
+ * alternate that is already in the day (as a lift, or as the alternate of an
+ * earlier place) is dropped, since swapping it in would put it there twice.
+ */
+export function cleanSlots(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    if (out.length >= PROGRAM_LIMITS.slots) break;
+    const slot = cleanSlot(item);
+    if (!slot || out.some((kept) => kept.exercise === slot.exercise)) continue;
+    out.push(slot);
+  }
+  const taken = new Set(out.map((slot) => slot.exercise));
+  for (const slot of out) {
+    if (!slot.alternate) continue;
+    if (taken.has(slot.alternate)) slot.alternate = null; else taken.add(slot.alternate);
+  }
+  return out;
+}
+
+/** The stored programs, with anything that is not a whole program left out. */
+export function cleanPrograms(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const dayIds = new Set();
+  for (const item of value) {
+    if (out.length >= PROGRAM_LIMITS.programs) break;
+    if (!item || typeof item !== 'object' || !isProgramId(item.id) || out.some((p) => p.id === item.id)) continue;
+    const name = words(item.name, PROGRAM_LIMITS.name);
+    if (!name || !Array.isArray(item.days)) continue;
+    const days = [];
+    for (const day of item.days) {
+      if (days.length >= PROGRAM_LIMITS.days) break;
+      if (!day || typeof day !== 'object' || typeof day.id !== 'string' || !DAY_ID.test(day.id)) continue;
+      if (!day.id.startsWith(`${item.id}-`) || dayIds.has(day.id)) continue;
+      const slots = cleanSlots(day.slots);
+      if (!slots.length) continue;
+      dayIds.add(day.id);
+      days.push({ id: day.id, name: words(day.name, PROGRAM_LIMITS.dayName) || `Day ${days.length + 1}`, slots });
+    }
+    if (!days.length) continue;
+    out.push({ id: item.id, name, days });
+  }
+  return out;
+}
+
+/**
+ * A program that is being put together, as it stands: it may have no name
+ * yet, and days with nothing in them. Null for anything that is not one.
+ */
+export function cleanDraft(value) {
+  if (!value || typeof value !== 'object' || !Array.isArray(value.days)) return null;
+  const id = isProgramId(value.id) ? value.id : null;
+  // A day keeps its id only if it is a day of the program being changed, and only the first to claim it:
+  // saved, two days with one id would be taken for each other by everything that looks a day up.
+  const claimed = new Set();
+  const days = value.days
+    .filter((day) => day && typeof day === 'object')
+    .slice(0, PROGRAM_LIMITS.days)
+    .map((day) => {
+      const own = id !== null && typeof day.id === 'string' && DAY_ID.test(day.id) && day.id.startsWith(`${id}-`) && !claimed.has(day.id);
+      if (own) claimed.add(day.id);
+      return { id: own ? day.id : null, name: words(day.name, PROGRAM_LIMITS.dayName), slots: cleanSlots(day.slots) };
+    });
+  if (!days.length) days.push({ id: null, name: '', slots: [] });
+  return {
+    id,
+    name: typeof value.name === 'string' ? value.name.slice(0, PROGRAM_LIMITS.name) : '',
+    days,
+    day: whole(value.day, [0, days.length - 1], 0),
+  };
+}
+
 export function defaultSettings() {
   return {
     units: 'lb',
@@ -44,7 +154,7 @@ export function defaultSettings() {
     easeIn: true,
     timerSound: true,
     appearance: { tint: DEFAULT_TINT, icon: DEFAULT_ICON },
-    // Which program the phone follows: 'overall' or 'focus'.
+    // Which program the phone follows: 'overall', 'focus', or the id of one of the owner's own.
     profile: DEFAULT_PROFILE,
   };
 }
@@ -55,6 +165,9 @@ export function defaultDoc() {
     setupComplete: false,
     settings: defaultSettings(),
     slotOverrides: {},
+    // The owner's own programs, and the one being put together, if any.
+    programs: [],
+    draft: null,
     exercises: {},
     rotationIndex: 0,
     sessions: [],
@@ -95,7 +208,15 @@ function normalise(doc) {
   };
   // A log from before there was a choice was made on the one program there was, and one that
   // names a program this version does not have (from a newer one, say) follows it too.
-  d.settings.profile = isProfile(s.profile) ? s.profile : DEFAULT_PROFILE;
+  d.programs = cleanPrograms(doc.programs);
+  d.draft = cleanDraft(doc.draft);
+  // A draft of a program that is no longer there has nothing to be saved over: it becomes a new one.
+  if (d.draft && d.draft.id && !d.programs.some((p) => p.id === d.draft.id)) {
+    d.draft.id = null;
+    for (const day of d.draft.days) day.id = null;
+  }
+  const followable = isProfile(s.profile) || d.programs.some((p) => p.id === s.profile);
+  d.settings.profile = followable ? s.profile : DEFAULT_PROFILE;
   d.setupComplete = doc.setupComplete === undefined ? true : Boolean(doc.setupComplete);
   return d;
 }
@@ -116,6 +237,7 @@ export function validateDoc(doc) {
   if (!Array.isArray(s.trainingDays) || !s.trainingDays.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) fail('the training days are not valid');
   if (!isObject(doc.exercises)) fail('the exercise records are missing');
   if (!isObject(doc.slotOverrides)) fail('the exercise swaps are missing');
+  if (!Array.isArray(doc.programs)) fail('the list of programs is not valid');
   if (!Number.isInteger(doc.rotationIndex) || doc.rotationIndex < 0) fail('the rotation position is not valid');
   if (!Array.isArray(doc.sessions)) fail('the workout log is missing');
   for (const session of doc.sessions) {

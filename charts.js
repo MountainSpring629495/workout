@@ -105,7 +105,8 @@ export function lineChart({ points, width, describe, height = 196 }) {
     ]
     : s('text', { class: 'axis-text', x: m.left + iw / 2, y: height - 8, 'text-anchor': 'middle' }, lastPoint.dateText),
   s('line', { class: 'crosshair', x1: 0, x2: 0, y1: m.top, y2: m.top + ih }),
-  points.length > 1 ? s('path', { class: 'series-line', d: `M${xy.map((p) => p.join(' ')).join('L')}` }) : null,
+  // The line is drawn in when it first appears: its length is called 1, so the styles need not know it.
+  points.length > 1 ? s('path', { class: 'series-line', pathLength: '1', d: `M${xy.map((p) => p.join(' ')).join('L')}` }) : null,
   s('circle', { class: 'series-dot', cx: last[0], cy: last[1], r: 5 }),
   s('text', { class: 'end-label', x: last[0] + 10, y: last[1] + 4.5 }, lastPoint.shortText),
   s('circle', { class: 'series-dot pick-dot', cx: 0, cy: 0, r: 5 }));
@@ -158,6 +159,13 @@ export function barChart({ rows, width, describe }) {
   return h('div', { class: 'chart chart-bars' }, svg, h('div', { class: 'tip', role: 'status' }));
 }
 
+/** How full a week was, from 0 (nothing) to 4 (every session of the program), whatever the number of sessions that is. */
+export function weekLevel(count, target) {
+  if (!(count > 0)) return 0;
+  if (count >= target) return 4;
+  return Math.max(1, Math.min(3, Math.round((count / target) * 4)));
+}
+
 /**
  * One cell per week, filled by the sessions completed. One hue, stepped from
  * light to dark. weeks: [{ count, label, detail }], oldest first.
@@ -186,7 +194,7 @@ export function weekStrip({ weeks, width, target, describe }) {
     onpointermove: (event) => { if (event.pointerType !== 'mouse' || event.buttons) pick(event); },
   },
   s('rect', { class: 'hit', x: 0, y: 0, width, height }),
-  weeks.map((week, i) => s('rect', { class: `wk wk-${Math.min(week.count, target)}`, x: round1(i * pitch), y: 0, width: size, height: size, rx: 6 })),
+  weeks.map((week, i) => s('rect', { class: `wk wk-${weekLevel(week.count, target)}`, x: round1(i * pitch), y: 0, width: size, height: size, rx: 6 })),
     s('text', { class: 'axis-text', x: 0, y: height - 6, 'text-anchor': 'start' }, weeks[0].short),
     s('text', { class: 'axis-text', x: round1((weeks.length - 1) * pitch + size), y: height - 6, 'text-anchor': 'end' }, 'This week'));
 

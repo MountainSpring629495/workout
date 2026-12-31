@@ -356,9 +356,26 @@ input:focus-visible { outline: 0; }
   overflow: hidden;
   /* The light behind everything. It belongs to the frame, so it stays put while the content moves over it. */
   background: var(--backdrop-top), var(--backdrop-bottom), var(--bg);
+  /* What is behind the app (see .ghosts) stays in front of this background. */
+  isolation: isolate;
 }
 
-.app { position: relative; height: 100%; }
+/* When a sheet comes up, what is behind it steps back a little. */
+.app { position: relative; height: 100%; transform-origin: 50% 0; transition: transform 0.5s var(--spring); }
+#frame:has(.sheet-backdrop.is-open) .app { transform: scale(0.972) translateY(5px); }
+
+/*
+ * The screen that is being left, while it moves off. The app puts it here,
+ * behind everything, in a tree of its own that the rest of the page cannot
+ * see into, with these same styles given to it.
+ */
+.ghosts { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.screen-ghost { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+/*
+ * Put into that tree, everything in the screen would play its arrival again: a chart would fade up from
+ * nothing and a ticked set would pop, in a screen that is on its way out. It leaves as it stood.
+ */
+.screen-ghost *, .screen-ghost *::before, .screen-ghost *::after { animation: none !important; }
 
 /*
  * The scrolling area is the whole screen. It starts below the status area (and
@@ -508,7 +525,7 @@ input:focus-visible { outline: 0; }
  * drawn as a gradient so that it is bright where the light comes from and
  * again at the opposite corner, as on the phone's own glass.
  */
-.nav-back::after, .nav-action::after, .tabbar::after, .bottom-workout::after, .dock .btn-fill::after, .toast::after {
+.nav-back::after, .nav-action::after, .tabbar::after, .bottom-workout::after, .bottom-library::after, .dock .btn-fill::after, .toast::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -558,12 +575,13 @@ input:focus-visible { outline: 0; }
   mask-image: linear-gradient(to top, #000 0%, #000 17%, rgba(0, 0, 0, 0.5) 42%, transparent 86%);
   pointer-events: none;
 }
-.dock:has(> .bottom:not(.bottom-workout))::before {
+.dock:has(> .bottom:not(.bottom-workout):not(.bottom-library))::before {
   -webkit-mask-image: linear-gradient(to top, #000 52%, rgba(0, 0, 0, 0.8) 72%, transparent);
   mask-image: linear-gradient(to top, #000 52%, rgba(0, 0, 0, 0.8) 72%, transparent);
 }
 
-.bottom { display: flex; flex-direction: column; }
+/* What a screen floats at the bottom rises into place when it first appears. */
+.bottom { display: flex; flex-direction: column; animation: rise-in 0.45s var(--spring); }
 
 /* A capsule of glass. The tab that is open is marked by a second, smaller piece that slides from one to the next. */
 .tabbar {
@@ -650,9 +668,10 @@ input:focus-visible { outline: 0; }
   line-height: 22px;
   font-weight: 600;
   text-align: center;
-  transition: transform 0.2s var(--ease), opacity 0.2s;
+  transition: transform 0.45s var(--spring), opacity 0.25s;
 }
-.btn:active { transform: scale(0.97); opacity: 0.86; }
+/* Under the finger a control gives at once; let go, it springs back. */
+.btn:active { transform: scale(0.96); opacity: 0.86; transition-duration: 0.1s; }
 /*
  * The main action is glass in the colour of the theme: lit along its upper
  * edge, a shade deeper toward the bottom, with its own colour in its shadow.
@@ -666,6 +685,7 @@ input:focus-visible { outline: 0; }
 .btn-danger { --btn: var(--danger); color: var(--danger-ink); }
 .btn-fill { background: var(--fill-2); color: var(--text); box-shadow: var(--glass-edge); }
 .btn-quiet { color: var(--accent); }
+.btn-quiet.is-danger { color: var(--danger); }
 .btn-small { width: auto; min-height: 44px; padding: 0 16px; font-size: 15px; line-height: 20px; }
 
 /* Over the content, a grey button is glass in its own right. */
@@ -753,7 +773,8 @@ input:focus-visible { outline: 0; }
   right: 20px;
   border-top: var(--hair) solid var(--line);
 }
-.row.is-button:active { background: var(--press); }
+.row.is-button { transition: background 0.35s var(--ease); }
+.row.is-button:active { background: var(--press); transition-duration: 0s; }
 .row.is-stacked { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px 20px 18px; }
 .row-lead { flex: none; display: grid; place-items: center; color: var(--accent); }
 .row-lead.is-star { color: var(--star); }
@@ -899,6 +920,7 @@ input:focus-visible { outline: 0; }
 .switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .segmented {
+  position: relative;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
@@ -907,8 +929,23 @@ input:focus-visible { outline: 0; }
   background: var(--fill);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
 }
-.segment { min-height: 44px; border-radius: 999px; color: var(--text-2); font-size: 15px; line-height: 20px; font-weight: 600; transition: background 0.25s var(--ease), color 0.2s; }
-.segment.is-on { background: var(--knob); color: var(--text); box-shadow: 0 2px 7px rgba(0, 0, 0, 0.14), 0 0 0 var(--hair) rgba(0, 0, 0, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+/* The choice that is on is marked by a knob behind it. It slides from one to the next: --at is its place, of --n. */
+.seg-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--n, 1));
+  border-radius: 999px;
+  background: var(--knob);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.14), 0 0 0 var(--hair) rgba(0, 0, 0, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transform: translateX(calc((var(--at, 0) + var(--drag, 0)) * 100%));
+  transition: transform 0.42s var(--spring);
+  pointer-events: none;
+}
+.segment { position: relative; min-height: 44px; border-radius: 999px; color: var(--text-2); font-size: 15px; line-height: 20px; font-weight: 600; transition: color 0.25s, transform 0.45s var(--spring); }
+.segment.is-on { color: var(--text); }
+.segment:active { transform: scale(0.96); transition-duration: 0.1s; }
 
 .select { position: relative; display: flex; align-items: center; min-height: 44px; border-radius: 999px; background: var(--fill); }
 .select select {
@@ -973,11 +1010,11 @@ input:focus-visible { outline: 0; }
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  transition: transform 0.2s var(--ease), background 0.2s;
+  transition: transform 0.45s var(--spring), background 0.25s, color 0.25s;
 }
 .chip.is-on { background: var(--accent-soft); color: var(--accent); }
 .chip.is-removable .icon { margin-right: -4px; color: var(--glyph); }
-.chip:active { transform: scale(0.95); }
+.chip:active { transform: scale(0.94); transition-duration: 0.1s; }
 
 /* The days of the week: seven circles. */
 .daychips { display: flex; justify-content: space-between; }
@@ -1034,7 +1071,9 @@ input:focus-visible { outline: 0; }
   transition: transform 0.5s var(--spring);
 }
 .sheet-backdrop.is-open .sheet { transform: none; }
-.sheet-grip { width: 36px; height: 5px; margin: 0 auto 18px; border-radius: 3px; background: var(--fill-2); }
+/* The handle: the sheet can be pulled down by it. It spans the sheet, so it is easy to catch. */
+.sheet-handle { display: flex; justify-content: center; height: 31px; margin: -8px -24px 0; padding-top: 8px; touch-action: none; }
+.sheet-grip { width: 36px; height: 5px; border-radius: 3px; background: var(--fill-2); }
 .sheet-kicker { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--accent); }
 .sheet-title { margin: 2px 0 8px; font-size: 22px; line-height: 28px; font-weight: 700; }
 .sheet-meta { margin: -4px 0 12px; color: var(--text-2); font-size: 15px; line-height: 20px; font-variant-numeric: tabular-nums; }
@@ -1416,9 +1455,9 @@ button.form-play:active { transform: scale(0.97); background: var(--press); }
   background: var(--card);
   box-shadow: var(--card-edge), var(--card-shadow);
   text-align: left;
-  transition: transform 0.2s var(--ease), box-shadow 0.2s var(--ease);
+  transition: transform 0.45s var(--spring), box-shadow 0.25s var(--ease);
 }
-.choice:active { transform: scale(0.985); }
+.choice:active { transform: scale(0.975); transition-duration: 0.1s; }
 .choice.is-on { box-shadow: inset 0 0 0 2px var(--accent), var(--card-shadow); }
 .choice-mark {
   flex: none;
@@ -1697,19 +1736,282 @@ button.form-play:active { transform: scale(0.97); background: var(--press); }
 .detail-next { margin-top: 6px; font-size: 15px; line-height: 20px; color: var(--text-2); }
 
 /* ------------------------------------------------------------------ */
+/* Progress: the views side by side                                    */
+/* ------------------------------------------------------------------ */
+
+/*
+ * A swipe to the left or right turns from one view to the next. Up and down
+ * is left to the page, which scrolls. While the page is being turned the
+ * views on either side are drawn beside the open one and the three move
+ * together; the knob of the control above follows the finger too.
+ */
+.pager { position: relative; touch-action: pan-y; }
+.pager-track { position: relative; }
+.pager.is-dragging .pager-track { will-change: transform; }
+.pager.is-settling .pager-track { transition: transform 0.42s var(--spring); }
+.view.is-prev, .view.is-next { position: absolute; top: 0; left: 0; width: 100%; }
+.view.is-prev { transform: translateX(calc(-100% - 16px)); }
+.view.is-next { transform: translateX(calc(100% + 16px)); }
+.views.is-dragging .seg-thumb { transition: none; }
+
+/* ------------------------------------------------------------------ */
+/* Programs: the owner's own, and the builder                          */
+/* ------------------------------------------------------------------ */
+
+/* One of the owner's programs can be changed: the way to do it sits in the corner of its pane. */
+.choice-wrap { position: relative; }
+.choice-edit {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  transition: opacity 0.25s;
+}
+.choice-edit:active { opacity: 0.5; transition-duration: 0s; }
+/* The way to build another: a pane that is not there yet. */
+.choice.is-new { align-items: center; background: none; box-shadow: none; outline: 1.5px dashed var(--hold); outline-offset: -1.5px; }
+.choice.is-new .choice-name { font-size: 20px; line-height: 25px; }
+.choice-mark.is-plus { margin-top: 0; background: var(--accent-soft); box-shadow: none; color: var(--accent); }
+.banner-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.banner-actions .btn { margin-top: 0; }
+
+.builder-head { margin: 4px 0 16px; }
+.field-label { display: block; margin: 0 4px 6px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-2); }
+
+/* The days of the program, side by side: the one that is open is ringed. */
+.daytabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 calc(-1 * var(--pad)) 14px;
+  padding: 2px var(--pad);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.daytabs::-webkit-scrollbar { display: none; }
+.daytab {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  min-width: 104px;
+  min-height: 56px;
+  padding: 8px 16px;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: var(--card-edge), var(--card-shadow);
+  text-align: left;
+  transition: transform 0.45s var(--spring), box-shadow 0.25s var(--ease);
+}
+.daytab.is-on { box-shadow: inset 0 0 0 2px var(--accent), var(--card-shadow); }
+.daytab:active { transform: scale(0.96); transition-duration: 0.1s; }
+.daytab-name { max-width: 150px; overflow: hidden; font-size: 15px; line-height: 20px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.daytab-count { font-size: 12px; line-height: 16px; color: var(--text-2); }
+.daytab.is-add { align-items: center; min-width: 84px; background: var(--fill); box-shadow: none; color: var(--accent); }
+.daytab.is-add .daytab-count { color: var(--accent); font-weight: 600; }
+
+.card.builder-day { padding-bottom: 20px; }
+/* The name of the day is written straight onto its pane. */
+.field-title {
+  width: calc(100% + 16px);
+  min-height: 44px;
+  margin: -8px -8px 0;
+  padding: 0 8px;
+  border-radius: 14px;
+  background: transparent;
+  font-size: 22px;
+  font-weight: 700;
+  transition: background 0.2s;
+}
+.field-title:focus { background: var(--fill); box-shadow: none; }
+.builder-sum { margin-top: 0; }
+
+/* The exercises of the day in order, as the tracks of a playlist are: a number, a name, and the way to move it. */
+.playlist { margin: 12px -20px 14px; }
+.track { position: relative; display: flex; align-items: center; }
+.track + .track::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 56px;
+  right: 20px;
+  border-top: var(--hair) solid var(--line);
+}
+.track-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 4px 8px 20px; text-align: left; transition: background 0.35s var(--ease); }
+.track-main:active { background: var(--press); transition-duration: 0s; }
+.track-no { flex: none; width: 24px; text-align: center; color: var(--text-3); font-family: var(--round); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.track-text { min-width: 0; display: flex; flex-direction: column; }
+.track-name { font-size: 17px; line-height: 22px; }
+.track-sub { font-size: 13px; line-height: 18px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.track-move { flex: none; display: grid; place-items: center; width: 44px; height: 48px; border-radius: 50%; color: var(--text-2); transition: transform 0.45s var(--spring), background 0.3s; }
+.track-move:last-child { margin-right: 8px; }
+.track-move:active { transform: scale(0.88); background: var(--press); transition-duration: 0.1s; }
+.track-move:disabled { opacity: 0.22; }
+.playlist-empty { margin: 14px 0 18px; font-size: 15px; line-height: 20px; color: var(--text-2); }
+.builder-remove { display: flex; margin: 8px auto -12px; }
+.builder-foot { display: flex; justify-content: center; margin: 0 0 16px; }
+
+/* In a sheet a group of rows is a well, not a pane. */
+.sheet-group { margin: 4px 0 0; background: var(--fill); box-shadow: none; }
+.sheet .note { margin: 10px 4px 0; }
+
+/* ------------------------------------------------------------------ */
+/* The exercise library                                                */
+/* ------------------------------------------------------------------ */
+
+.library-lead { margin-top: 4px; }
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin: 0 0 12px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-3);
+  transition: box-shadow 0.2s;
+}
+.search:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.search-input { flex: 1; min-width: 0; height: 44px; padding: 0; background: transparent; color: var(--text); font-size: 17px; }
+.search-input::placeholder { color: var(--text-3); }
+.search-clear { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin-right: -14px; color: var(--text-3); }
+
+/* The muscle groups, in a row that slides sideways. */
+.filters {
+  display: flex;
+  gap: 8px;
+  margin: 0 calc(-1 * var(--pad)) 20px;
+  padding: 0 var(--pad);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.filters::-webkit-scrollbar { display: none; }
+.filters .chip { flex: none; }
+
+.library-group { margin: 0 0 28px; }
+.tile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+/* An exercise as a tile: its drawing, its name, and what it is done with. */
+.tile-card {
+  position: relative;
+  border-radius: 22px;
+  background: var(--card);
+  box-shadow: var(--card-edge), var(--card-shadow);
+  transition: transform 0.45s var(--spring), box-shadow 0.25s var(--ease);
+}
+.tile-card:active { transform: scale(0.965); transition-duration: 0.1s; }
+/* In the day that is being built: ringed in the colour of the theme, with a tick. Never colour alone. */
+.tile-card.is-added { box-shadow: inset 0 0 0 2px var(--accent), var(--card-shadow); }
+.tile-main { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 8px 12px 12px; border-radius: inherit; text-align: left; }
+.tile-figure { display: block; margin: 0 -4px 8px; border-radius: 15px; background: var(--fill); }
+.tile-name { font-size: 15px; line-height: 20px; font-weight: 600; }
+.tile-meta { margin-top: 1px; font-size: 13px; line-height: 18px; color: var(--text-2); }
+.tile-card.is-off .tile-figure, .tile-card.is-off .tile-name { opacity: 0.45; }
+.tile-mark {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16), 0 0 0 var(--hair) rgba(0, 0, 0, 0.06);
+  color: var(--accent-deep);
+  pointer-events: none;
+}
+.tile-mark .icon { stroke-width: 2.6; }
+.tile-card.is-added .tile-mark { background: var(--accent); box-shadow: none; color: var(--accent-ink); animation: pop 0.4s var(--spring); }
+.tile-info { position: absolute; top: 6px; left: 6px; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--text-3); transition: opacity 0.25s; }
+.tile-info:active { opacity: 0.5; transition-duration: 0s; }
+
+/* What the day being built now holds, floating at the foot of the library: a pane of glass, like the rest timer. */
+.bottom-library {
+  position: relative;
+  padding: 10px 10px 10px 22px;
+  border-radius: 32px;
+  background: var(--glass-thick);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--glass-shadow), var(--glass-edge), var(--lens);
+}
+.tray { display: flex; align-items: center; gap: 12px; }
+.tray-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tray-title { font-size: 15px; line-height: 20px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tray-count { display: inline-block; animation: bump 0.4s var(--spring); }
+.tray-sub { overflow: hidden; font-size: 13px; line-height: 18px; color: var(--text-2); white-space: nowrap; text-overflow: ellipsis; }
+
+/* Why an exercise is in the library, and where that comes from. */
+.why { margin: 16px 0 0; padding: 14px 16px; border-radius: var(--r-well); background: var(--fill); }
+.why-label { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--accent); }
+.why-text { margin-top: 2px; font-size: 15px; line-height: 20px; }
+.why-sources { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--text-3); }
+
+/* ------------------------------------------------------------------ */
 /* Motion                                                              */
 /* ------------------------------------------------------------------ */
 
-.screen.enter-push { animation: enter-push 0.42s var(--spring); }
-.screen.enter-pop { animation: enter-pop 0.42s var(--spring); }
-.screen.enter-tab { animation: fade-in 0.2s ease-out; }
+/*
+ * One screen gives way to another. The new one is on the page; the one that
+ * is left is in the layer behind it (.screen-ghost) and moves off as the new
+ * one arrives. Going deeper, the new screen comes in from the right and the
+ * old one falls back to the left; going back is the same in reverse. Between
+ * tabs both move a short way, toward the side the tab is on.
+ */
+/*
+ * A screen that arrives ends as it stands, so its animation holds nothing once
+ * it is over: the browser lets go of it, and nothing on the page is left
+ * "animating". The one that leaves has to stay gone until it is taken away.
+ */
+.screen.enter-push { animation: enter-push 0.5s var(--spring); }
+.screen.enter-pop { animation: enter-pop 0.5s var(--spring); }
+.screen.enter-tab-next { animation: enter-next 0.38s var(--spring); }
+.screen.enter-tab-prev { animation: enter-prev 0.38s var(--spring); }
+.screen.enter-tab { animation: fade-in 0.25s ease-out; }
+.screen-ghost.leave-push { animation: leave-push 0.5s var(--spring) forwards; }
+.screen-ghost.leave-pop { animation: leave-pop 0.5s var(--spring) forwards; }
+.screen-ghost.leave-tab-next { animation: leave-next 0.2s var(--ease) forwards; }
+.screen-ghost.leave-tab-prev { animation: leave-prev 0.2s var(--ease) forwards; }
+.screen-ghost.leave-tab { animation: fade-out 0.2s ease-out forwards; }
 
-@keyframes enter-push { from { opacity: 0; transform: translateX(36px); } to { opacity: 1; transform: none; } }
-@keyframes enter-pop { from { opacity: 0; transform: translateX(-36px); } to { opacity: 1; transform: none; } }
+@keyframes enter-push { from { opacity: 0; transform: translateX(100%); } 30% { opacity: 1; } to { opacity: 1; transform: none; } }
+@keyframes leave-push { from { opacity: 1; transform: none; } 50% { opacity: 0; } to { opacity: 0; transform: translateX(-30%); } }
+@keyframes enter-pop { from { opacity: 0; transform: translateX(-30%); } 40% { opacity: 1; } to { opacity: 1; transform: none; } }
+@keyframes leave-pop { from { opacity: 1; transform: none; } 45% { opacity: 0; } to { opacity: 0; transform: translateX(100%); } }
+@keyframes enter-next { from { opacity: 0; transform: translateX(44px); } to { opacity: 1; transform: none; } }
+@keyframes enter-prev { from { opacity: 0; transform: translateX(-44px); } to { opacity: 1; transform: none; } }
+@keyframes leave-next { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-44px); } }
+@keyframes leave-prev { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(44px); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 @keyframes toast-in { from { opacity: 0; transform: translateY(12px) scale(0.96); } to { opacity: 1; transform: none; } }
 @keyframes pop { 0% { transform: scale(0.8); } 55% { transform: scale(1.1); } 100% { transform: scale(1); } }
+@keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.18); } 100% { transform: scale(1); } }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes draw-line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* What is in the bar at the top changes with the screen under it. */
+.navbar.nav-in .navbar-title, .navbar.nav-in .nav-back, .navbar.nav-in .nav-action { animation: nav-in 0.42s var(--spring) backwards; }
+@keyframes nav-in { from { opacity: 0; transform: scale(0.86); } }
+
+/* A chart arrives: its line is drawn in from the left, and the rest of it fades up. */
+.plot { animation: fade-in 0.45s ease-out; }
+.series-line { stroke-dasharray: 1; animation: draw-line 0.9s var(--ease); }
+.series-dot, .end-label { animation: fade-in 0.4s 0.45s ease-out backwards; }
 
 /*
  * Reduce Motion: animations jump to their end and nothing transitions.

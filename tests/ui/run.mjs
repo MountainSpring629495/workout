@@ -7,7 +7,9 @@
  * The app is served the way GitHub Pages serves a project site (under a
  * sub-path, with its real service worker) and driven at 402 by 874, device
  * scale 3, with touch input. The run covers first-run setup, a full workout,
- * the summary, the dashboard and its lists, themes and the choice of icon,
+ * the summary, the dashboard and its lists, a program built from the exercise
+ * library, turning the Progress views with a finger, what moves from one
+ * screen to the next, themes and the choice of icon,
  * resume after a reload, backup export and import, working with the server
  * gone, and the update prompt. It fails on any request
  * that leaves the app's own address and on any error the page reports.
@@ -31,6 +33,7 @@ import { defaultDoc, SCHEMA_VERSION } from '../../model.js';
 import * as S from '../../session.js';
 import * as A from '../../analytics.js';
 import { DAYS, EXERCISES, GROUPS, PROGRAMS } from '../../program.js';
+import { SOURCES, defaultSlot } from '../../exercises.js';
 import { PLAYS, REP_MS, formBox, formParts, formStill } from '../../form.js';
 import { fmtMinutes, fmtNumber, fmtWeight, outcomeText, localDateKey, WEEKDAYS_LONG } from '../../format.js';
 import { APP_VERSION } from '../../version.js';
@@ -175,12 +178,15 @@ const audit = async (name) => {
     const main = document.getElementById('screen');
     if (main && main.scrollWidth > main.clientWidth + 1) out.push(`the screen scrolls sideways (${main.scrollWidth}px in ${main.clientWidth}px)`);
     for (const el of document.querySelectorAll('#app *, .sheet *')) {
-      if (!shown(el) || el.closest('.sr-only') || el.closest('svg')) continue;
+      // A row that is made to slide sideways (the days of a program, the muscle groups of the library) holds more than fits: that is what it is for.
+      if (!shown(el) || el.closest('.sr-only') || el.closest('svg') || el.closest('.filters, .daytabs')) continue;
       const r = el.getBoundingClientRect();
       if (r.right > vw + 0.5 || r.left < -0.5) out.push(`${label(el)} runs off the side (${Math.round(r.left)} to ${Math.round(r.right)})`);
     }
+    // While a sheet is up, what is behind it has stepped back a little and cannot be reached: only the sheet's own controls are measured then.
+    const sheetUp = Boolean(document.querySelector('.sheet-backdrop.is-open'));
     for (const el of document.querySelectorAll('button, a[href], select, label.switch, label.is-button, label.btn, input:not(.sr-only):not([type=checkbox]):not([type=file])')) {
-      if (!shown(el)) continue;
+      if (!shown(el) || (sheetUp && !el.closest('.sheet'))) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 43.5 || r.height < 43.5) out.push(`${label(el)} is ${Math.round(r.width)} by ${Math.round(r.height)}`);
     }
@@ -224,6 +230,30 @@ const typeInto = async (selector, text) => {
   await page.press('Enter');
   await page.waitFor(() => !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''), { timeout: 4000, what: 'the keypad to close' });
 };
+
+/**
+ * A finger dragged across something: down at one point, through to another in steps, and up
+ * (unless it is to be held there). The points are in CSS pixels of the page.
+ */
+const drag = (selector, from, to, { steps = 8, pause = 16, release = true } = {}) => page.evaluate(async (sel, a, b, count, wait, up) => {
+  const el = document.querySelector(sel);
+  const fire = (type, x, y) => el.dispatchEvent(new PointerEvent(type, {
+    bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, pointerType: 'touch', clientX: x, clientY: y, button: type === 'pointermove' ? -1 : 0,
+  }));
+  fire('pointerdown', a.x, a.y);
+  for (let i = 1; i <= count; i++) {
+    await new Promise((done) => setTimeout(done, wait));
+    fire('pointermove', a.x + ((b.x - a.x) * i) / count, a.y + ((b.y - a.y) * i) / count);
+  }
+  if (up) fire('pointerup', b.x, b.y);
+  return true;
+}, selector, from, to, steps, pause, release);
+
+/** The finger of a drag that was held lifts. */
+const lift = (selector, at) => page.evaluate((sel, p) => {
+  document.querySelector(sel).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, pointerType: 'touch', clientX: p.x, clientY: p.y }));
+  return true;
+}, selector, at);
 
 /** A stored session reduced to what the engine decided, without its times. */
 const decided = (session) => session.entries.map((entry) => ({
@@ -340,16 +370,16 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await waitKey('setup-welcome');
   });
 
-  step('first-run setup: Overall or Focus, then equipment, cable stack, dumbbells, the week', async () => {
+  step('first-run setup: Overall, Focus or a program of one\u2019s own, then equipment, cable stack, dumbbells, the week', async () => {
     await page.tap('[data-action=setup-next]');
     const title = (text) => page.waitFor((t) => document.querySelector('.setup-head .title')?.textContent === t, text, { timeout: 5000, what: `the "${text}" step` });
 
     // Straight after Get Started: which program this phone follows. Overall, unless Focus is chosen.
     await title('What Are You Training For?');
     await waitKey('setup-profile');
-    const chosen = () => page.evaluate(() => [...document.querySelectorAll('.choice')].map((el) => `${el.dataset.profile}:${el.getAttribute('aria-checked')}`));
+    const chosen = () => page.evaluate(() => [...document.querySelectorAll('.choice[data-profile]')].map((el) => `${el.dataset.profile}:${el.getAttribute('aria-checked')}`));
     assert.deepEqual(await chosen(), ['overall:true', 'focus:false']);
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.choice-name')].map((el) => el.textContent)), ['Overall', 'Focus']);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.choice-name')].map((el) => el.textContent)), ['Overall', 'Focus', 'Build Your Own']);
     assert.equal(await page.text('.choice[data-profile=focus] .choice-about'), PROGRAMS.focus.about);
     assert.equal(await page.text('.choice[data-profile=focus] .choice-days'), 'Glutes A \u00b7 Upper \u00b7 Glutes B \u00b7 Glutes C');
     assert.equal(await page.text('.choice[data-profile=overall] .choice-sets'), '4 days \u00b7 62 sets a week');
@@ -364,6 +394,68 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await page.tap('.choice[data-profile=overall]');
     await page.waitFor(() => document.querySelector('.choice.is-on')?.dataset.profile === 'overall');
     assert.equal((await stored()).settings.profile, 'overall');
+
+    // The third choice is to build one. It can be done here, before anything else is set up.
+    assert.equal(await page.text('[data-action=new-program] .choice-name'), 'Build Your Own');
+    await page.tap('[data-action=new-program]');
+    assert.equal(await sheetOpen(), 'New Program');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.sheet .row-title')].map((el) => el.textContent)), ['Start Empty', 'Copy Overall', 'Copy Focus']);
+    await audit('new-program');
+    await page.tap('.sheet [data-action=draft-empty]');
+    await waitKey('builder');
+    assert.equal(await page.text('.navbar-name'), 'New Program');
+    assert.equal(await page.count('.tabbar'), 0, 'there is no tab bar until set-up is finished');
+    assert.deepEqual((await stored()).draft, { id: null, name: '', days: [{ id: null, name: '', slots: [] }], day: 0 });
+    await audit('builder-empty');
+    // It cannot be saved without a name, or with a day that holds nothing.
+    await page.tap('[data-action=save-program]');
+    await toastText('Give the program a name');
+    await typeInto('[data-field="program-name"]', 'Two Lifts');
+    await page.tap('[data-action=save-program]');
+    // With one day there is no day to remove, so that way out is not offered.
+    await toastText('Add an exercise to Day 1');
+    // Exercises come from the library, a tap each, and a tray says what the day now holds.
+    await page.tap('[data-action=add-exercises]');
+    await waitKey('library-pick');
+    assert.equal(await page.text('.navbar-name'), 'Add to Day 1');
+    assert.equal(await page.count('.tile-card'), Object.keys(EXERCISES).length);
+    assert.equal(await page.text('.tray-title'), 'Day 1 \u00b7 0 exercises');
+    for (const id of ['goblet-squat', 'push-up']) {
+      await page.tap(`.tile-card[data-exercise="${id}"] [data-action=toggle-exercise]`);
+      await page.waitFor((x) => document.querySelector(`.tile-card[data-exercise="${x}"]`).classList.contains('is-added'), id);
+    }
+    assert.equal(await page.text('.tray-title'), 'Day 1 \u00b7 2 exercises');
+    assert.equal(await page.text('.tray-sub'), 'Goblet Squat, Push-Up');
+    await audit('library-pick');
+    await page.tap('[data-action=library-done]');
+    await waitKey('builder');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.track')].map((el) => el.dataset.exercise)), ['goblet-squat', 'push-up']);
+    await audit('builder-day');
+    // Saved here, it is the program this phone follows.
+    await page.tap('[data-action=save-program]');
+    await waitKey('setup-profile');
+    await toastText('Two Lifts saved');
+    assert.deepEqual(await chosen(), ['overall:false', 'focus:false', 'my1:true']);
+    let built = await stored();
+    assert.equal(built.settings.profile, 'my1');
+    assert.equal(built.draft, null);
+    assert.deepEqual(built.programs, [{ id: 'my1', name: 'Two Lifts', days: [{ id: 'my1-1', name: 'Day 1', slots: [defaultSlot('goblet-squat'), defaultSlot('push-up')] }] }]);
+    assert.equal(await page.text('.choice[data-profile=my1] .choice-sets'), '1 day \u00b7 6 sets a week');
+    await audit('setup-profile-own');
+    // The rest of this run follows Overall. A program of one's own can be deleted once it is not the one followed.
+    await page.tap('.choice[data-profile=overall]');
+    await page.waitFor(() => document.querySelector('.choice.is-on')?.dataset.profile === 'overall');
+    await page.tap('[data-action=edit-program]');
+    await waitKey('builder');
+    assert.equal(await page.text('.navbar-name'), 'Edit Program');
+    await page.tap('[data-action=delete-program]');
+    assert.equal(await sheetOpen(), 'Delete Two Lifts?');
+    await page.tap('.sheet [data-action=confirm]');
+    await waitKey('setup-profile');
+    await toastText('Two Lifts deleted');
+    built = await stored();
+    assert.deepEqual([built.programs, built.draft, built.settings.profile], [[], null, 'overall']);
+    assert.deepEqual(await chosen(), ['overall:true', 'focus:false']);
     await page.tap('[data-action=setup-next]');
 
     const notes = () => page.evaluate(() => [...document.querySelectorAll('.note')].map((el) => el.textContent));
@@ -982,10 +1074,10 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     const before = await stored();
     assert.equal(before.settings.profile, 'overall');
     assert.ok(before.sessions.length >= 1);
-    const choices = () => page.evaluate(() => [...document.querySelectorAll('.choice')].map((el) => `${el.dataset.profile}:${el.getAttribute('aria-checked')}`));
+    const choices = () => page.evaluate(() => [...document.querySelectorAll('.choice[data-profile]')].map((el) => `${el.dataset.profile}:${el.getAttribute('aria-checked')}`));
 
     await tab('settings');
-    assert.equal(await rowValue('Profile'), 'Overall');
+    assert.equal(await rowValue('Program'), 'Overall');
     await page.tap('[data-action=profile]');
     await waitKey('profile');
     assert.deepEqual(await choices(), ['overall:true', 'focus:false']);
@@ -1016,7 +1108,7 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await shot('profile-focus');
     await page.tap('[data-action=back]');
     await waitKey('settings');
-    assert.equal(await rowValue('Profile'), 'Focus');
+    assert.equal(await rowValue('Program'), 'Focus');
 
     // Program shows the four days of Focus. A lift that is in both programs has brought its weight with it.
     await tab('program');
@@ -1076,6 +1168,204 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
 
     // Put everything back as it was, so the rest of this run is on the program of the brief.
     await page.chooseFiles('[data-action=import]', [await backupFile('before-focus.json', before)]);
+    await sheetOpen();
+    await page.tap('.sheet [data-action=confirm]');
+    await toastText('Backup restored');
+    assert.deepEqual(await stored(), before);
+    await tab('program');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.day')].map((el) => el.dataset.day)), DAYS.map((day) => day.id));
+  });
+
+  step('a program of one\u2019s own: built from the library like a playlist, kept while unfinished, followed, and put away without losing the log', async () => {
+    const before = await stored();
+    assert.deepEqual([before.settings.profile, before.programs, before.draft], ['overall', [], null]);
+    assert.ok(before.sessions.length >= 1);
+    const tracks = () => page.evaluate(() => [...document.querySelectorAll('.track')].map((el) => el.dataset.exercise));
+
+    // The Program tab leads to the list of programs, and from there to the builder, here with a copy of Focus to change.
+    await tab('program');
+    await page.tap('[data-action=profile]');
+    await waitKey('profile');
+    await page.tap('[data-action=new-program]');
+    assert.equal(await sheetOpen(), 'New Program');
+    await page.tap('.sheet [data-action=draft-copy-focus]');
+    await waitKey('builder');
+    assert.equal(await page.evaluate(() => document.querySelector('[data-field="program-name"]').value), 'My Focus');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.daytab:not(.is-add) .daytab-name')].map((el) => el.textContent)), PROGRAMS.focus.days.map((day) => day.name));
+    const first = PROGRAMS.focus.days[0].slots.map((slot) => slot.exercise);
+    assert.deepEqual(await tracks(), first);
+    await audit('builder-copy');
+
+    // An exercise is moved down its day with its arrow.
+    await page.tap(`.track[data-exercise="${first[0]}"] [data-action=move-down]`);
+    await page.waitFor((id) => document.querySelector('.track')?.dataset.exercise !== id, first[0]);
+    assert.deepEqual(await tracks(), [first[1], first[0], ...first.slice(2)]);
+    assert.equal(await page.evaluate(() => document.querySelector('.track [data-action=move-up]').disabled), true, 'the first cannot go higher');
+    // The two do not swap places in a blink: each slides to where the other was.
+    await still();
+    const sliding = await page.evaluate((id) => {
+      document.querySelector(`.track[data-exercise="${id}"] [data-action=move-up]`).click();
+      return document.getAnimations().filter((a) => a.effect?.target?.classList?.contains('track') && a.playState === 'running').length;
+    }, first[0]);
+    assert.equal(sliding, 2, 'the exercise that moves up and the one it passes');
+    assert.deepEqual(await tracks(), first);
+    await still();
+    await page.tap(`.track[data-exercise="${first[0]}"] [data-action=move-down]`);
+    await page.waitFor((id) => document.querySelector('.track')?.dataset.exercise !== id, first[0]);
+    assert.deepEqual(await tracks(), [first[1], first[0], ...first.slice(2)]);
+
+    // A tap on one opens its sets, its reps and its rest, each of which can be changed.
+    await page.tap(`.track[data-exercise="${first[0]}"] [data-action=edit-slot]`);
+    assert.equal(await sheetOpen(), 'Sets, reps and rest');
+    assert.equal(await page.text('.sheet .sheet-title'), EXERCISES[first[0]].name);
+    assert.equal(await page.text('.sheet .sheet-meta'), '3 \u00d7 8\u201312 \u00b7 Rest 2:30 \u00b7 Smith machine');
+    await audit('builder-slot');
+    await page.tap('.sheet button[aria-label="More sets"]');
+    await page.tap('.sheet button[aria-label="Fewer seconds of rest"]');
+    await page.tap('.sheet button[aria-label="More reps at the top of the range"]');
+    await page.waitFor(() => document.querySelector('.sheet .sheet-meta')?.textContent === '4 \u00d7 8\u201313 \u00b7 Rest 2:15 \u00b7 Smith machine', { timeout: 5000, what: 'the sheet to show 4 sets of 8 to 13 with 2:15 rest' });
+    await page.tap('.sheet [data-action=confirm]');
+    await sheetsGone();
+    assert.equal(await page.text(`.track[data-exercise="${first[0]}"] .track-sub`), '4 \u00d7 8\u201313 \u00b7 Rest 2:15');
+
+    // And the way to take it out of the day.
+    await page.tap(`.track[data-exercise="${first[2]}"] [data-action=edit-slot]`);
+    await sheetOpen();
+    await page.tap('.sheet [data-action=remove-slot]');
+    await sheetsGone();
+    assert.deepEqual(await tracks(), [first[1], first[0], ...first.slice(3)]);
+
+    // A fifth day, filled from the library: by searching, by muscle group, and through an exercise's own sheet.
+    await page.tap('[data-action=add-day]');
+    await page.waitFor(() => document.querySelectorAll('.daytab:not(.is-add)').length === 5, { timeout: 5000, what: 'a fifth day' });
+    assert.equal(await page.text('.daytab.is-on .daytab-name'), 'Day 5');
+    await typeInto('[data-field="day-name"]', 'Extras');
+    await page.waitFor(() => document.querySelector('.daytab.is-on .daytab-name')?.textContent === 'Extras', { timeout: 5000, what: 'the day to be called Extras' });
+    await page.tap('[data-action=add-exercises]');
+    await waitKey('library-pick');
+    assert.equal(await page.text('.navbar-name'), 'Add to Extras');
+    await typeInto('.search-input', 'nordic');
+    await page.waitFor(() => document.querySelectorAll('.tile-card').length === 1, { timeout: 5000, what: 'the one exercise that matches' });
+    assert.equal(await page.text('.library-lead'), '1 of 75 exercises');
+    await page.tap('.tile-card[data-exercise="nordic-curl"] [data-action=toggle-exercise]');
+    await page.waitFor(() => document.querySelector('.tile-card[data-exercise="nordic-curl"]').classList.contains('is-added'));
+    await page.tap('.search-clear');
+    await page.waitFor(() => document.querySelectorAll('.tile-card').length === 75, { timeout: 5000, what: 'the whole library again' });
+    assert.equal(await page.evaluate(() => document.querySelector('.search-input').value), '');
+
+    await page.tap('.filters [data-group="Core"]');
+    await page.waitFor(() => document.querySelector('.filters .chip.is-on')?.dataset.group === 'Core');
+    const core = Object.values(EXERCISES).filter((ex) => ex.group === 'Core').map((ex) => ex.id);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tile-card')].map((el) => el.dataset.exercise)), core);
+    // Every tile carries the drawing of its exercise: the start of the repetition with the far end faint, and nothing moving.
+    assert.equal(await page.count('.tile-card svg.form.is-still'), core.length);
+    assert.equal(await page.count('.tile-card svg.form.is-moving'), 0);
+    await audit('library-core');
+    await page.tap('.tile-card[data-exercise="side-plank"] [data-action=about-exercise]');
+    assert.equal(await sheetOpen(), 'About this exercise');
+    assert.equal(await page.text('.sheet .sheet-title'), 'Side Plank');
+    assert.equal(await page.text('.sheet .why-text'), EXERCISES['side-plank'].why);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.sheet .why-sources li')].map((el) => el.textContent)), EXERCISES['side-plank'].src.map((key) => SOURCES[key]));
+    assert.equal(await page.evaluate(() => document.querySelector('.sheet svg.form').dataset.form), 'side-plank');
+    await audit('library-exercise');
+    await page.tap('.sheet [data-action=confirm]');
+    await sheetsGone();
+    await page.waitFor(() => document.querySelector('.tile-card[data-exercise="side-plank"]').classList.contains('is-added'));
+    assert.equal(await page.text('.tray-title'), 'Extras \u00b7 2 exercises');
+    // A second tap on a tile takes the exercise out again.
+    await page.tap('.tile-card[data-exercise="plank"] [data-action=toggle-exercise]');
+    await page.waitFor(() => document.querySelector('.tile-card[data-exercise="plank"]').classList.contains('is-added'));
+    await page.tap('.tile-card[data-exercise="plank"] [data-action=toggle-exercise]');
+    await page.waitFor(() => !document.querySelector('.tile-card[data-exercise="plank"]').classList.contains('is-added'));
+    assert.equal(await page.text('.tray-sub'), 'Nordic Hamstring Curl, Side Plank');
+    await page.tap('[data-action=library-done]');
+    await waitKey('builder');
+    assert.deepEqual(await tracks(), ['nordic-curl', 'side-plank']);
+
+    // Unfinished, it is kept: the app is closed and opened, and the way back to it is on the list of programs.
+    const draft = (await stored()).draft;
+    assert.equal(draft.name, 'My Focus');
+    assert.deepEqual(draft.days.map((day) => day.slots.length), [4, 6, 5, 6, 2]);
+    await page.goto(appUrl);
+    await waitKey('today');
+    assert.deepEqual((await stored()).draft, draft);
+    await tab('settings');
+    assert.equal(await rowValue('Program'), 'Overall');
+    await page.tap('[data-action=profile]');
+    await waitKey('profile');
+    assert.equal(await page.text('.banner .banner-title'), 'Unfinished Program');
+    await audit('programs-draft');
+    await page.tap('[data-action=draft-resume]');
+    await waitKey('builder');
+    assert.equal(await page.text('.daytab.is-on .daytab-name'), 'Extras');
+    assert.deepEqual(await tracks(), ['nordic-curl', 'side-plank']);
+
+    // Saved, it can be followed at once: the log and the weights stay.
+    await page.tap('[data-action=save-program]');
+    assert.equal(await sheetOpen(), 'Follow My Focus now?');
+    // What slid away was the builder as it stood, not what is drawn in its place once the draft is gone.
+    assert.equal(await page.evaluate(() => document.querySelector('.ghosts').dataset.last), 'builder');
+    await audit('program-follow');
+    await page.tap('.sheet [data-action=confirm]');
+    await toastText('Now following My Focus');
+    await waitKey('profile');
+    const own = await stored();
+    assert.equal(own.settings.profile, 'my1');
+    assert.equal(own.draft, null);
+    assert.equal(own.rotationIndex, 0);
+    assert.deepEqual(own.sessions, before.sessions);
+    assert.deepEqual(own.exercises, before.exercises);
+    assert.equal(own.programs.length, 1);
+    assert.deepEqual(own.programs[0].days.map((day) => [day.id, day.name]), [['my1-1', 'Glutes A'], ['my1-2', 'Upper'], ['my1-3', 'Glutes B'], ['my1-4', 'Glutes C'], ['my1-5', 'Extras']]);
+    assert.deepEqual(own.programs[0].days[0].slots[1], { exercise: first[0], sets: 4, lo: 8, hi: 13, rest: 135, alternate: PROGRAMS.focus.days[0].slots[0].alternate });
+    assert.equal(await page.evaluate(() => document.querySelector('.choice.is-on').dataset.profile), 'my1');
+    const weekly = own.programs[0].days.reduce((n, day) => n + day.slots.reduce((m, slot) => m + slot.sets, 0), 0);
+    assert.equal(await page.text('.choice[data-profile=my1] .choice-sets'), `5 days \u00b7 ${weekly} sets a week`);
+    await audit('programs-own');
+
+    // The Program tab shows its five days, and Today its first. A week of it is five sessions, not four.
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    assert.equal(await rowValue('Program'), 'My Focus');
+    assert.ok((await page.text('#screen')).includes('The program is built for five sessions a week. You have picked 4.'));
+    await tab('program');
+    assert.equal(await page.text('.titlebar .eyebrow'), 'Five days, your own');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.day')].map((el) => el.dataset.day)), ['my1-1', 'my1-2', 'my1-3', 'my1-4', 'my1-5']);
+    assert.equal(await page.text('.day[data-day="my1-5"] .day-name'), 'Extras');
+    assert.equal(await page.text('.day[data-day="my1-1"] .slot[data-slot="1"] .slot-sub'), '4 \u00d7 8\u201313');
+    await audit('program-own');
+    await tab('today');
+    assert.equal(await page.text('.next .next-name'), 'Glutes A');
+    assert.match(await page.text('.week-count'), / of 5 sessions$/);
+    // With more than four days, the workout whose volume is charted is chosen from a list.
+    await tab('progress');
+    await progressView('training');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-select=day] option')].map((el) => el.value)), ['my1-1', 'my1-2', 'my1-3', 'my1-4', 'my1-5']);
+    await audit('progress-training-own');
+    await progressView('overview');
+
+    // A workout of it is logged under the name of its day, and the program cannot be saved over meanwhile.
+    await tab('today');
+    await page.tap('[data-action=start]');
+    await waitKey('workout');
+    assert.equal(await page.text('.navbar-name'), 'Glutes A');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.ex')].map((el) => el.dataset.exercise)), own.programs[0].days[0].slots.map((slot) => slot.exercise));
+    assert.equal((await stored()).activeSession.dayName, 'Glutes A');
+    await page.tap('[data-action=back]');
+    await waitKey('today');
+    await tab('program');
+    await page.tap('[data-action=edit-program]');
+    await waitKey('builder');
+    await page.tap('[data-action=save-program]');
+    await toastText('Finish your workout first');
+    await page.tap('[data-action=back]');
+    await waitKey('program');
+    assert.equal((await stored()).draft, null, 'a draft in which nothing was changed is not kept');
+    assert.equal(await page.evaluate(() => document.querySelector('.ghosts').dataset.last), 'builder');
+
+    // Put everything back as it was. The programs go with the document they are part of.
+    await tab('settings');
+    await page.chooseFiles('[data-action=import]', [await backupFile('before-own.json', before)]);
     await sheetOpen();
     await page.tap('.sheet [data-action=confirm]');
     await toastText('Backup restored');
@@ -1632,6 +1922,146 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
     await audit('program-history');
   });
 
+  step('Progress: a swipe to the left or right turns to the next view, with the page under the finger', async () => {
+    await tab('progress');
+    await progressView('overview');
+    await still();
+    const y = 420;
+    const state = () => page.evaluate(() => ({
+      view: window.__app.ui.progress.view,
+      shown: [...document.querySelectorAll('.pager .view')].map((el) => el.className.replace(/^view /, '')),
+      on: document.querySelector('[data-seg=view] .segment.is-on').dataset.value,
+      x: new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.pager-track')).transform).m41,
+      knob: new DOMMatrixReadOnly(getComputedStyle(document.querySelector('[data-seg=view] .seg-thumb')).transform).m41,
+    }));
+    const settledOn = async (view) => {
+      await page.waitFor((v) => window.__app.ui.progress.view === v && document.querySelectorAll('.pager .view').length === 1, view, { timeout: 5000, what: `Progress to settle on ${view}` });
+      await still();
+    };
+    const rest = await state();
+    assert.deepEqual([rest.view, rest.shown, rest.x, rest.knob], ['overview', ['view-overview'], 0, 0]);
+
+    // The finger goes down and moves left: the view follows it, and the next one comes in beside it.
+    await drag('.pager', { x: 330, y }, { x: 180, y }, { release: false });
+    const held = await state();
+    assert.deepEqual(held.shown, ['view-overview', 'view-lifts is-next']);
+    assert.ok(held.x < -100 && held.x > -150, `the page has moved ${held.x}px under a finger that moved 150`);
+    assert.ok(held.knob > 10, `the knob of the control follows: ${held.knob}px`);
+    assert.equal(held.view, 'overview', 'nothing is decided until the finger lifts');
+    await lift('.pager', { x: 180, y });
+    await settledOn('lifts');
+    const turned = await state();
+    assert.deepEqual([turned.view, turned.shown, turned.on, turned.x], ['lifts', ['view-lifts'], 'lifts', 0]);
+    assert.ok(turned.knob > 60, 'the knob has come to rest on Lifts');
+
+    // Back the other way with a quick flick, which need not go far.
+    await drag('.pager', { x: 120, y }, { x: 200, y }, { steps: 4 });
+    await settledOn('overview');
+
+    // A slow, short drag is not a turn: the view comes back.
+    await drag('.pager', { x: 300, y }, { x: 250, y }, { steps: 5, pause: 60 });
+    await settledOn('overview');
+    assert.equal((await state()).x, 0);
+
+    // There is nothing before the first view: it gives a little, and comes back.
+    await drag('.pager', { x: 100, y }, { x: 300, y }, { release: false });
+    const edge = await state();
+    assert.deepEqual(edge.shown, ['view-overview', 'view-lifts is-next']);
+    assert.ok(edge.x > 20 && edge.x < 70, `at the first view it gave ${edge.x}px to a finger that moved 200`);
+    await lift('.pager', { x: 300, y });
+    await settledOn('overview');
+
+    // Up and down is the page scrolling, not a turn.
+    await drag('.pager', { x: 200, y: 520 }, { x: 214, y: 380 });
+    assert.equal(await page.evaluate(async () => (await import('./screens/progress.js')).pagerState()), 'idle');
+    assert.deepEqual((await state()).shown, ['view-overview']);
+
+    // A drag that starts on a chart is left to the chart, which is stroked along to read it.
+    await progressView('lifts');
+    await page.waitFor(() => Boolean(document.querySelector('.view-lifts .plot')), { timeout: 5000, what: 'the lift chart' });
+    await still();
+    await drag('.view-lifts .plot', { x: 300, y: 400 }, { x: 150, y: 400 });
+    assert.deepEqual([(await state()).view, (await state()).shown], ['lifts', ['view-lifts']]);
+    assert.equal(await page.count('.view-lifts .chart.has-tip'), 1, 'the chart shows what is under the finger');
+
+    // With Reduce Motion the turn is made at once.
+    await page.media({ reduce: true, scheme: 'light' });
+    await drag('.pager', { x: 330, y: 300 }, { x: 150, y: 300 });
+    await settledOn('training');
+    await page.media({ reduce: false, scheme: 'light' });
+    await progressView('overview');
+  });
+
+  step('motion: the screen that is left moves off behind the app, a sheet can be pulled down, and with Reduce Motion nothing slides', async () => {
+    // The glass under the tabs slides to the tab that is opened. For that it has to be the same piece of
+    // glass before and after: one that is taken off the page and put back starts afresh, and jumps.
+    await tab('today');
+    await still();
+    const glass = await page.evaluate(() => {
+      const piece = document.querySelector('.tab-lozenge');
+      const bar = document.querySelector('.tabbar');
+      const top = document.getElementById('topbar');
+      window.__app.tab('settings');
+      const kept = document.querySelector('.tab-lozenge') === piece && document.querySelector('.tabbar') === bar && document.getElementById('topbar') === top;
+      // Asking where it is makes the browser work out its style, which is when a transition starts.
+      void getComputedStyle(piece).transform;
+      return { kept, sliding: document.getAnimations().some((a) => a.transitionProperty === 'transform' && a.effect?.target === piece) };
+    });
+    assert.deepEqual(glass, { kept: true, sliding: true });
+    await waitKey('settings');
+    await still();
+    const ghosts = () => page.evaluate(() => { const el = document.querySelector('.ghosts'); return el ? { shown: Number(el.dataset.shown), now: Number(el.dataset.now), open: el.shadowRoot !== null } : null; });
+    const empty = () => page.waitFor(() => document.querySelector('.ghosts').dataset.now === '0', { timeout: 5000, what: 'the screen that was left to be gone' });
+    await empty();
+    const before = await ghosts();
+    assert.ok(before.shown > 0, 'screens have been passing through the layer behind the app all along');
+    assert.equal(before.open, false, 'the layer is closed to the page');
+
+    // Going into a screen, the old one goes behind the app. It is never on the page beside the new one.
+    await page.tap('[data-action=equip-bars]');
+    const after = await page.evaluate(() => ({
+      screens: document.querySelectorAll('main').length,
+      key: document.getElementById('screen').dataset.key,
+      tabTitles: document.querySelectorAll('#frame .titlebar').length,
+      shown: Number(document.querySelector('.ghosts').dataset.shown),
+    }));
+    assert.deepEqual(after, { screens: 1, key: 'equipment-bars', tabTitles: 0, shown: before.shown + 1 });
+    await still();
+    await empty();
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    assert.equal((await ghosts()).shown, before.shown + 2);
+    await still();
+    await empty();
+
+    // A sheet follows a pull on its handle. Let go after a short pull, it comes back; pulled well down, it closes.
+    await tab('program');
+    await page.tap('.day[data-day="upper-a"] .slot[data-slot="0"]');
+    await sheetOpen();
+    await still();
+    const top = () => page.evaluate(() => document.querySelector('.sheet').getBoundingClientRect().top);
+    const at = await top();
+    await drag('.sheet-handle', { x: 200, y: 300 }, { x: 200, y: 330 }, { steps: 3, pause: 60, release: false });
+    assert.ok(Math.abs((await top()) - (at + 30)) < 1.5, 'it has moved with the finger');
+    await lift('.sheet-handle', { x: 200, y: 330 });
+    await still();
+    assert.ok(Math.abs((await top()) - at) < 1.5, 'let go after a short pull, it comes back');
+    assert.equal(await page.count('.sheet-backdrop.is-open'), 1);
+    await drag('.sheet-handle', { x: 200, y: 300 }, { x: 200, y: 560 }, { steps: 6, pause: 30 });
+    await sheetsGone();
+
+    // With Reduce Motion a screen is simply replaced: nothing goes into the layer behind.
+    await page.media({ reduce: true, scheme: 'light' });
+    const quiet = (await ghosts()).shown;
+    await tab('settings');
+    await page.tap('[data-action=equip-bars]');
+    await waitKey('equipment-bars');
+    await page.tap('[data-action=back]');
+    await waitKey('settings');
+    assert.equal((await ghosts()).shown, quiet);
+    await page.media({ reduce: false, scheme: 'light' });
+  });
+
   step('a part of a whole too thin for a finger can still be picked, and so can the parts beside it', async () => {
     await tab('progress');
     // The chart is drawn by the app's own code, with one part of a hundredth and one of a fiftieth.
@@ -1714,6 +2144,8 @@ describe('The app in a phone-sized browser', { concurrency: false }, () => {
       const first = main.querySelector('.section').getBoundingClientRect();
       return { barTop: Math.round(bar.top), barBottom: Math.round(bar.bottom), backTop: Math.round(back.top), contentTop: Math.round(first.top) };
     });
+    // What is in the bar arrives with its screen: it is measured once it has.
+    await still();
     const atRest = await pushed();
     await shot('equipment-safe-area');
     await page.evaluate(() => { document.getElementById('screen').scrollTop = 240; });

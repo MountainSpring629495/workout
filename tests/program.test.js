@@ -92,9 +92,18 @@ describe('The program of the brief (Overall)', () => {
     assert.deepEqual(perSide, ['smith-split-squat', 'cable-lateral-raise']);
   });
 
-  test('every exercise is reachable: in a day of one of the programs, or as a day\u2019s alternate', () => {
+  test('every lift of the two programs, and every alternate, is in the library, which holds more besides for a program of the owner\u2019s own', () => {
     const used = new Set(ALL_DAYS.flatMap((d) => d.slots).flatMap((s) => [s.exercise, s.alternate]).filter(Boolean));
-    assert.deepEqual([...used].sort(), Object.keys(EXERCISES).sort());
+    for (const id of used) assert.ok(Object.hasOwn(EXERCISES, id), id);
+    assert.equal(used.size, 38);
+    assert.equal(Object.keys(EXERCISES).length, 75);
+  });
+
+  test('what each lift starts at in a program of the owner\u2019s own is what the brief\u2019s program gives it', () => {
+    // The library's own figures for a lift were taken from where the brief first uses it.
+    const first = new Map();
+    for (const day of DAYS) for (const slot of day.slots) if (!first.has(slot.exercise)) first.set(slot.exercise, slot);
+    for (const [id, slot] of first) assert.deepEqual(EXERCISES[id].plan, [slot.sets, slot.lo, slot.hi, slot.rest], id);
   });
 });
 

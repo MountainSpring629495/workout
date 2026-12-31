@@ -91,6 +91,16 @@ export class PhonePage {
             scrolled = true;
           }
         }
+        // A row that slides sideways (the days of a program, the muscle groups of the library) is slid until the element is in it.
+        const row = el.closest('.daytabs, .filters');
+        if (row) {
+          const frame = row.getBoundingClientRect();
+          if (box.left < frame.left + 4 || box.right > frame.right - 4) {
+            el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
+            box = el.getBoundingClientRect();
+            scrolled = true;
+          }
+        }
         // A sheet taller than the screen scrolls in itself. What is below its fold is brought up, as a finger would bring it.
         const sheet = el.closest('.sheet');
         if (sheet) {
@@ -127,6 +137,11 @@ export class PhonePage {
     const point = await this.waitFor((sel, px, py) => {
       const el = document.querySelector(sel);
       if (!el) return null;
+      // A screen that is still sliding in carries the element with it: the finger waits until it has arrived.
+      const moving = document.getAnimations().some((a) => a.playState === 'running'
+        && a.effect && a.effect.getComputedTiming().iterations !== Infinity
+        && a.effect.target && a.effect.target !== el && a.effect.target.contains(el));
+      if (moving) return null;
       el.scrollIntoView({ block: 'center', behavior: 'instant' });
       const box = el.getBoundingClientRect();
       return { x: Math.round(box.left + box.width * px), y: Math.round(box.top + box.height * py) };

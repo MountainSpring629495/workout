@@ -10,11 +10,11 @@
  */
 
 import * as E from './engine.js';
-import { EXERCISES, WEEKLY_TARGET, programFor } from './program.js';
+import { EXERCISES } from './program.js';
 import { localDateKey } from './format.js';
-import { loggedExercises } from './session.js';
+import { loggedExercises, daysOf, weeklyTarget } from './session.js';
 
-/** Exercises with at least one logged set, in program order. Ones the program no longer has are left out. */
+/** Exercises with at least one logged set: those of the program followed first, then the rest, including lifts no program has any longer. */
 export { loggedExercises };
 
 const isBodyweight = (exerciseId) => EXERCISES[exerciseId]?.load === 'bodyweight';
@@ -193,7 +193,7 @@ const minutesOf = (session) => {
  * log may hold days of another program, or of another version of this one.
  */
 export function latestDayId(doc) {
-  const days = programFor(doc.settings).days;
+  const days = daysOf(doc);
   for (let i = doc.sessions.length - 1; i >= 0; i--) {
     if (days.some((day) => day.id === doc.sessions[i].dayId)) return doc.sessions[i].dayId;
   }
@@ -269,7 +269,7 @@ function sessionsByWeek(keys) {
  * otherwise it is left out, because nobody plans four sessions for the last
  * two days of a week. The week in progress is never counted.
  */
-function wholeWeeks(doc, todayKey, most, target = WEEKLY_TARGET) {
+function wholeWeeks(doc, todayKey, most, target = weeklyTarget(doc)) {
   const keys = doc.sessions.map((s) => localDateKey(s.startedAt));
   if (!keys.length) return { weeks: 0, done: 0, kept: 0 };
   const firstDay = keys.reduce((a, b) => (b < a ? b : a));
@@ -295,7 +295,7 @@ function wholeWeeks(doc, todayKey, most, target = WEEKLY_TARGET) {
  *   perWeek       sessions a week over those weeks
  * With no whole week behind it yet, kept, planned and perWeek are null.
  */
-export function consistency(doc, todayKey, target = WEEKLY_TARGET) {
+export function consistency(doc, todayKey, target = weeklyTarget(doc)) {
   const keys = doc.sessions.map((s) => localDateKey(s.startedAt));
   const stats = E.weekStats(keys, todayKey, target, 12);
   if (!keys.length) return { streak: 0, longest: 0, weeks: 0, kept: null, planned: null, perWeek: null };
@@ -400,6 +400,6 @@ export function highlights(doc, todayKey, records = []) {
   if (recent > 0) out.push({ kind: 'records', count: recent });
 
   const { weeks, kept } = wholeWeeks(doc, todayKey, 4);
-  if (weeks > 0) out.push({ kind: 'habit', kept, planned: weeks * WEEKLY_TARGET, weeks });
+  if (weeks > 0) out.push({ kind: 'habit', kept, planned: weeks * weeklyTarget(doc), weeks });
   return out;
 }

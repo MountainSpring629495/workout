@@ -120,3 +120,17 @@ export function formFigure(exerciseId, { label } = {}) {
     role: 'img', 'aria-label': label || 'How the exercise moves', focusable: 'false', dataset: { form: exerciseId },
   }, parts.map(shape));
 }
+
+/**
+ * The drawing as a small still picture: where the repetition starts, with the
+ * far end faint behind it. For a list of many exercises, where nothing should
+ * be moving. Null where the exercise has no drawing.
+ */
+export function formThumb(exerciseId) {
+  const parts = formStill(exerciseId);
+  if (!parts) return null;
+  return s('svg', {
+    class: 'form is-still is-thumb', viewBox: formBox(exerciseId).join(' '),
+    'aria-hidden': 'true', focusable: 'false', dataset: { form: exerciseId },
+  }, parts.map(shape));
+}

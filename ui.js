@@ -68,8 +68,21 @@ function morphChildren(from, to) {
   for (const child of from.children) {
     if (child.dataset.key != null) keyed.set(child.dataset.key, child);
   }
+  const wanted = new Set();
+  for (const child of to.children) {
+    if (child.dataset.key != null) wanted.add(child.dataset.key);
+  }
   let cursor = from.firstChild;
   for (const next of [...to.childNodes]) {
+    // A keyed child the new tree has no place for is taken out as soon as it is met. Left in until the
+    // end, everything after it would have to be moved round it, and a thing that is taken off the page
+    // and put back starts afresh: what was sliding in it (the glass under the tabs) would jump instead.
+    while (cursor && cursor.nodeType === 1 && cursor.dataset.key != null && !wanted.has(cursor.dataset.key)) {
+      const gone = cursor;
+      cursor = cursor.nextSibling;
+      keyed.delete(gone.dataset.key);
+      gone.remove();
+    }
     const key = next.nodeType === 1 ? next.dataset.key : undefined;
     let match = null;
     if (key != null) match = keyed.get(key) || null;
@@ -174,6 +187,12 @@ const ICONS = {
   settings: [{ cut: 'M10.3 4.9l.27-2.49a9.7 9.7 0 0 1 2.86 0l.27 2.49a7.3 7.3 0 0 1 2.11.88l1.96-1.58a9.7 9.7 0 0 1 2.03 2.03l-1.58 1.96a7.3 7.3 0 0 1 .88 2.11l2.49.27a9.7 9.7 0 0 1 0 2.86l-2.49.27a7.3 7.3 0 0 1-.88 2.11l1.58 1.96a9.7 9.7 0 0 1-2.03 2.03l-1.96-1.58a7.3 7.3 0 0 1-2.11.88l-.27 2.49a9.7 9.7 0 0 1-2.86 0l-.27-2.49a7.3 7.3 0 0 1-2.11-.88L6.23 19.8a9.7 9.7 0 0 1-2.03-2.03l1.58-1.96a7.3 7.3 0 0 1-.88-2.11l-2.49-.27a9.7 9.7 0 0 1 0-2.86l2.49-.27a7.3 7.3 0 0 1 .88-2.11L4.2 6.23A9.7 9.7 0 0 1 6.23 4.2l1.96 1.58a7.3 7.3 0 0 1 2.11-.88zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z', soft: true }],
   // A padlock: what is here stays here.
   lock: ['M8 10.5V8a4 4 0 0 1 8 0v2.5', { bar: [5, 10.25, 14, 10.75, 3] }],
+  // A magnifying glass.
+  search: [{ ring: [10.75, 10.75, 6.25] }, 'M15.4 15.4L20 20'],
+  // A book of exercises: two pages and a spine.
+  library: [{ frame: [3.5, 4.5, 17, 15, 3.5] }, 'M12 4.5v15M7 9h1.75M7 12.5h1.75M15.25 9H17M15.25 12.5H17'],
+  edit: ['M4.5 19.5l1.1-4.4L16.3 4.4a1.9 1.9 0 0 1 2.7 0l.6.6a1.9 1.9 0 0 1 0 2.7L8.9 18.4z', 'M14.5 6.2l3.3 3.3'],
+  trash: ['M5 7h14M10 4.5h4M7 7l.7 11.1a1.5 1.5 0 0 0 1.5 1.4h5.6a1.5 1.5 0 0 0 1.5-1.4L17 7M10.25 11v5M13.75 11v5'],
   star: [{ solid: 'M12 3.4l2.65 5.45 6 .85-4.35 4.2 1.05 5.95L12 17.05 6.65 19.85l1.05-5.95-4.35-4.2 6-.85z' }],
   bolt: [{ solid: 'M13.4 3L5.4 13.25h5.35L9.6 21l8-10.25h-5.35z' }],
 };
@@ -216,15 +235,53 @@ export function openSheet(build, { dismissible = true, label = 'Dialog' } = {}) 
   };
   const refresh = () => { if (!gone) content = morph(content, h('div', { class: 'sheet-body' }, build(close, refresh))); };
   let content = h('div', { class: 'sheet-body' }, build(close, refresh));
-  const backdrop = h('div', { class: 'sheet-backdrop' },
-    h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
-      h('div', { class: 'sheet-grip', 'aria-hidden': 'true' }),
-      content));
+  const handle = h('div', { class: 'sheet-handle', 'aria-hidden': 'true' }, h('div', { class: 'sheet-grip' }));
+  const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, handle, content);
+  const backdrop = h('div', { class: 'sheet-backdrop' }, sheet);
   backdrop.addEventListener('click', (event) => { if (event.target === backdrop && dismissible) close(undefined); });
+  if (dismissible) pullToClose(handle, sheet, () => close(undefined));
   overlayRoot().append(backdrop);
   // Two frames, so the first paint is the closed state and the transition runs.
   requestAnimationFrame(() => requestAnimationFrame(() => backdrop.classList.add('is-open')));
   return { close, refresh, closed };
+}
+
+/**
+ * Let a sheet be pulled down by its handle. It follows the finger; let go far
+ * enough down, or with a flick, and it closes. Otherwise it springs back.
+ */
+function pullToClose(handle, sheet, close) {
+  let pull = null;
+  const end = (event) => {
+    if (!pull) return;
+    const { dy } = pull;
+    // A flick is a finger still moving as it lifts. One that moved and then rested has no speed left.
+    const speed = event.timeStamp - pull.at > 90 ? 0 : pull.speed;
+    pull = null;
+    try { handle.releasePointerCapture(event.pointerId); } catch { /* it was never held */ }
+    // The sheet's own transition takes it from where the finger left it: down and away, or back up.
+    sheet.style.transition = '';
+    sheet.style.transform = '';
+    if (dy > Math.min(180, sheet.offsetHeight * 0.3) || speed > 0.55) close();
+  };
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button > 0) return;
+    pull = { from: event.clientY, dy: 0, speed: 0, at: event.timeStamp, y: event.clientY };
+    try { handle.setPointerCapture(event.pointerId); } catch { /* not a pointer that can be held */ }
+  });
+  handle.addEventListener('pointermove', (event) => {
+    if (!pull) return;
+    const dy = Math.max(0, event.clientY - pull.from);
+    const dt = event.timeStamp - pull.at;
+    if (dt > 0) pull.speed = (event.clientY - pull.y) / dt;
+    pull.at = event.timeStamp;
+    pull.y = event.clientY;
+    pull.dy = dy;
+    sheet.style.transition = 'none';
+    sheet.style.transform = `translateY(${dy}px)`;
+  });
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', (event) => { if (pull) { pull.dy = 0; pull.speed = 0; } end(event); });
 }
 
 export function closeAllSheets() {
@@ -275,6 +332,52 @@ export function toast(message) {
   root.replaceChildren(el);
   setTimeout(() => el.classList.add('is-leaving'), 2200);
   setTimeout(() => el.remove(), 2600);
+}
+
+/* ------------------------------------------------------------------ */
+/* Motion that follows a change                                        */
+/* ------------------------------------------------------------------ */
+
+const SPRING = 'cubic-bezier(0.32, 0.72, 0, 1)';
+
+export const lessMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * Make a change, and let what it moves slide to its new place instead of
+ * jumping there. `selector` picks the things to watch; each is known by its
+ * key, which must be its own among them. One that is new to the page fades
+ * in. One that is much taller or shorter than it was opens out or closes up.
+ * Returns what `change` returns.
+ */
+export function flip(selector, change) {
+  if (lessMotion()) return change();
+  const before = new Map();
+  for (const el of document.querySelectorAll(selector)) {
+    if (el.dataset.key != null) before.set(el.dataset.key, el.getBoundingClientRect());
+  }
+  const result = change();
+  for (const el of document.querySelectorAll(selector)) {
+    const was = before.get(el.dataset.key);
+    if (typeof el.animate !== 'function') break;
+    if (!was) {
+      el.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 340, easing: SPRING });
+      continue;
+    }
+    const now = el.getBoundingClientRect();
+    const dx = was.left - now.left;
+    const dy = was.top - now.top;
+    const grown = now.height - was.height;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(grown) < 12) continue;
+    const from = { transform: `translate(${dx}px, ${dy}px)` };
+    const to = { transform: 'none' };
+    if (grown > 12) {
+      // It opens downward from the height it had.
+      from.clipPath = `inset(0 0 ${grown}px 0 round 26px)`;
+      to.clipPath = 'inset(0 0 0 0 round 26px)';
+    }
+    el.animate([from, to], { duration: 460, easing: SPRING });
+  }
+  return result;
 }
 
 /* ------------------------------------------------------------------ */
@@ -389,7 +492,10 @@ export function toggle({ checked, label, onChange }) {
 
 /** A row of choices of which one is on. `name` lets a test, or a style, find the control and its choices. */
 export function segmented({ options, value, label, onChange, name }) {
-  return h('div', { class: 'segmented', role: 'group', 'aria-label': label, dataset: { seg: name } },
+  // Which choice is on is marked by a knob behind it, which slides to the next one: --at is where it sits, of --n places.
+  const at = Math.max(0, options.findIndex((option) => option.value === value));
+  return h('div', { class: 'segmented', role: 'group', 'aria-label': label, dataset: { seg: name }, style: { '--n': String(options.length), '--at': String(at) } },
+    h('span', { class: 'seg-thumb', 'aria-hidden': 'true' }),
     options.map((option) => h('button', {
       class: `segment${option.value === value ? ' is-on' : ''}`, type: 'button',
       'aria-pressed': String(option.value === value),

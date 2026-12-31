@@ -2,7 +2,7 @@
 
 import { h, icon } from '../ui.js';
 import * as S from '../session.js';
-import { EXERCISES, dayById } from '../program.js';
+import { EXERCISES } from '../program.js';
 import { fmtDate, fmtMinutes, fmtNumber, setsText, outcomeText, recordText } from '../format.js';
 import { navBar, section, tile, outcomeBadge, banner } from './parts.js';
 
@@ -29,7 +29,7 @@ export function summaryScreen(app, route) {
   const doc = app.doc;
   const session = doc.sessions.find((s) => s.id === route.id);
   if (!session) return { key: 'summary-none', body: h('div', { class: 'empty' }, 'This workout is no longer in the log.') };
-  const day = dayById(session.dayId) || { name: session.dayId };
+  const day = { name: S.dayNameOf(doc, session) };
   const sum = S.sessionSummary(doc, session);
   const fresh = Boolean(route.fresh);
 

@@ -10,7 +10,7 @@ const STEPS = [
   { id: 'welcome' },
   {
     id: 'profile', title: 'What Are You Training For?',
-    lead: 'Choose the program this phone follows. You can change it later in Settings, and nothing you log is lost if you do.',
+    lead: 'Choose the program this phone follows, or build your own. You can change it later, and nothing you log is lost if you do.',
     body: (app) => section(null, profileSetup(app)),
   },
   {
@@ -51,7 +51,7 @@ function welcome(app) {
     }),
     emblem(96),
     h('h1', { class: 'welcome-title' }, 'Your Training Log'),
-    h('p', { class: 'welcome-lead' }, 'A four-day program on your own equipment, with every set recorded and every next weight decided.'),
+    h('p', { class: 'welcome-lead' }, 'A program on your own equipment, ready-made or built by you, with every set recorded and every next weight decided.'),
     h('ul', { class: 'points' }, POINTS.map(([name, title, text]) => h('li', { class: 'point' },
       h('span', { class: 'point-icon' }, icon(name, 30)),
       h('span', { class: 'point-text' }, h('strong', null, title), h('span', null, text))))));

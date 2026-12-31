@@ -3,7 +3,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { FORMS, PLAYS, REP_MS, VIEW, formBox, formJoints, formMiss, formNote, formParts, formStill, hasForm, motionAt } from '../form.js';
-import { EXERCISES, PROFILES, PROGRAMS } from '../program.js';
+import { EXERCISES } from '../exercises.js';
+import { PROFILES, PROGRAMS } from '../program.js';
 
 const IDS = Object.keys(FORMS);
 const STEPS = Array.from({ length: 21 }, (_, i) => i / 20);
@@ -17,8 +18,9 @@ const numbersOf = (part) => (part.tag === 'circle' ? [part.cx, part.cy, part.r] 
 const shapeOf = (parts) => parts.map((p) => `${p.tag}.${p.cls}`);
 
 describe('Every exercise has a drawing', () => {
-  test('one for each exercise of the two programs and their alternates, and none for anything else', () => {
+  test('one for each exercise in the library, and none for anything else', () => {
     assert.deepEqual(IDS.slice().sort(), Object.keys(EXERCISES).sort());
+    assert.ok(IDS.length >= 75, `${IDS.length} drawings`);
     for (const id of Object.keys(EXERCISES)) assert.equal(hasForm(id), true, id);
     assert.equal(hasForm('cartwheel'), false);
     assert.equal(formParts('cartwheel', 0), null);
@@ -48,7 +50,7 @@ describe('Every exercise has a drawing', () => {
     for (const id of IDS) assert.deepEqual(shape(FORMS[id].end), shape(FORMS[id].start), id);
   });
 
-  test('so every lift a workout can hold, in either program, can be shown', () => {
+  test('so every lift a workout can hold, in either program or in one the owner builds, can be shown', () => {
     for (const profile of PROFILES) {
       for (const day of PROGRAMS[profile].days) {
         for (const slot of day.slots) {
@@ -56,18 +58,24 @@ describe('Every exercise has a drawing', () => {
         }
       }
     }
+    // A program of the owner's own can hold anything in the library.
+    for (const id of Object.keys(EXERCISES)) {
+      assert.ok(formParts(id, 0).length >= 6, id);
+      assert.ok(formStill(id).length > formParts(id, 0).length, id);
+    }
   });
 
-  test('most are seen from the side; raises, pull-ups and pulldowns from the front; the Pallof press from above', () => {
+  test('most are seen from the side; raises, pull-ups, chin-ups and pulldowns from the front; the flies and the Pallof press from above', () => {
     const by = (view) => IDS.filter((id) => FORMS[id].view === view).sort();
-    assert.deepEqual(by('front'), ['cable-lateral-raise', 'db-lateral-raise', 'lat-pulldown', 'pull-up']);
-    assert.deepEqual(by('top'), ['pallof-press']);
-    assert.equal(by('side').length, IDS.length - 5);
+    assert.deepEqual(by('front'), ['cable-lateral-raise', 'chin-up', 'db-lateral-raise', 'lat-pulldown', 'pull-up']);
+    assert.deepEqual(by('top'), ['cable-fly', 'cable-reverse-fly', 'pallof-press']);
+    assert.equal(by('side').length, IDS.length - 8);
   });
 
-  test('the one seen from above says so under the drawing, and no other carries a note', () => {
-    assert.equal(formNote('pallof-press'), 'Seen from above');
-    for (const id of IDS) if (id !== 'pallof-press') assert.equal(formNote(id), null, id);
+  test('those seen from above say so under the drawing, and no other carries a note', () => {
+    const above = ['cable-fly', 'cable-reverse-fly', 'pallof-press'];
+    for (const id of above) assert.equal(formNote(id), 'Seen from above', id);
+    for (const id of IDS) if (!above.includes(id)) assert.equal(formNote(id), null, id);
     assert.equal(formNote('cartwheel'), null);
   });
 });
@@ -198,7 +206,7 @@ describe('The figure holds together', () => {
   });
 
   test('a dumbbell lift is the same movement as the lift it stands in for, with dumbbells in the hands', () => {
-    const pairs = [['db-romanian-deadlift', 'romanian-deadlift'], ['db-curl', 'cable-curl'], ['db-hammer-curl', 'rope-hammer-curl'], ['db-shoulder-press', 'smith-shoulder-press'], ['incline-db-press', 'incline-smith-press']];
+    const pairs = [['db-romanian-deadlift', 'romanian-deadlift'], ['db-curl', 'cable-curl'], ['db-hammer-curl', 'rope-hammer-curl'], ['db-shoulder-press', 'smith-shoulder-press'], ['incline-db-press', 'incline-smith-press'], ['db-bench-press', 'bench-press']];
     for (const [dumbbell, other] of pairs) {
       for (const u of [0, 0.5, 1]) {
         const a = formJoints(dumbbell, u);
@@ -207,6 +215,119 @@ describe('The figure holds together', () => {
       }
       assert.ok(FORMS[dumbbell].hold.every((it) => it.type === 'dumbbell'));
     }
+  });
+});
+
+describe('Lifts that share a movement, and limbs that are planted', () => {
+  const sides = IDS.filter((id) => FORMS[id].view === 'side');
+  const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  test('a lift with a free bar is the same movement as its twin, with a bar in the hands and no rail to run on', () => {
+    const pairs = [['incline-bench-press', 'incline-smith-press'], ['close-grip-bench-press', 'bench-press'], ['barbell-curl', 'cable-curl']];
+    for (const [free, other] of pairs) {
+      for (const u of [0, 0.5, 1]) {
+        const a = formJoints(free, u);
+        const b = formJoints(other, u);
+        assert.deepEqual([a.hip, a.neck, a.arm1.hand, a.leg1.ankle], [b.hip, b.neck, b.arm1.hand, b.leg1.ankle], `${free} at ${u}`);
+      }
+      assert.ok(FORMS[free].hold.every((it) => it.type === 'bar'), free);
+      assert.ok(!FORMS[free].scene.some((it) => it.type === 'rail'), free);
+    }
+  });
+
+  test('a knee that is planted stays where it is, and the hip swings about it at the length of the thigh', () => {
+    const kneeling = sides.filter((id) => FORMS[id].start.knee);
+    assert.deepEqual(kneeling.slice().sort(), ['barbell-rollout', 'bird-dog', 'nordic-curl', 'quadruped-hip-extension']);
+    for (const id of kneeling) {
+      const { start, end } = FORMS[id];
+      assert.deepEqual(end.knee, start.knee, id);
+      assert.equal(start.hip, undefined, `${id}: the hip is not written down, it follows from the knee`);
+      const planted = ['leg', 'leg2'].filter((which) => (start[which] || start.leg).kneel);
+      assert.ok(planted.length >= 1, `${id} has a leg on its knee`);
+      for (const u of STEPS) {
+        const j = formJoints(id, u);
+        for (const which of planted) {
+          const leg = which === 'leg' ? j.leg1 : j.leg2;
+          assert.deepEqual(leg.knee, start.knee, `${id} ${which} at ${u}`);
+          assert.ok(Math.abs(near(j.hip, leg.knee) - 27) < 1e-9, `${id} at ${u}: the thigh is ${near(j.hip, leg.knee)} long`);
+        }
+      }
+    }
+    // Where the thigh tilts, the hip travels: the two that lean out from the knees move it a long way.
+    for (const id of ['nordic-curl', 'barbell-rollout']) assert.ok(near(formJoints(id, 0).hip, formJoints(id, 1).hip) > 15, id);
+  });
+
+  test('a hand that is planted stays where it is', () => {
+    let seen = 0;
+    for (const id of sides) {
+      const { start, end } = FORMS[id];
+      for (const which of ['arm', 'arm2']) {
+        const a = start[which];
+        const b = end[which];
+        if (!a || !a.hand || !b.hand || a.hand[0] !== b.hand[0] || a.hand[1] !== b.hand[1]) continue;
+        seen++;
+        const key = which === 'arm' ? 'arm1' : 'arm2';
+        for (const u of STEPS) assert.ok(near(formJoints(id, u)[key].hand, a.hand) < 0.3, `${id} ${which} at ${u}`);
+      }
+    }
+    // On the floor, on a bench, on a bar or a handle: there are many of them.
+    assert.ok(seen >= 12, `${seen} planted hands`);
+    for (const id of ['push-up', 'diamond-push-up', 'plank', 'side-plank', 'copenhagen-plank', 'dip', 'inverted-row', 'one-arm-db-row', 'db-kickback', 'quadruped-hip-extension', 'bird-dog', 'hanging-leg-raise']) {
+      const { start, end } = FORMS[id];
+      const planted = ['arm', 'arm2'].some((which) => start[which] && start[which].hand && end[which].hand && String(start[which].hand) === String(end[which].hand));
+      assert.ok(planted, `${id} has a hand that does not move`);
+    }
+  });
+
+  test('seen from above, sweeping arms keep their length and mirror each other, and each cable ends in a hand', () => {
+    const points = (part) => part.d.slice(1).split('L').map((pair) => pair.split(' ').map(Number));
+    for (const id of ['cable-fly', 'cable-reverse-fly']) {
+      assert.equal(typeof FORMS[id].start.sweep, 'number', id);
+      assert.equal(FORMS[id].hold.length, 2, `${id} has a cable for each hand`);
+      assert.deepEqual(FORMS[id].hold.map((it) => it.at).sort(), ['left', 'right'], id);
+      for (const u of STEPS) {
+        const parts = formParts(id, u);
+        const pulleys = parts.filter((p) => p.cls === 'f-pulley');
+        assert.equal(pulleys.length, 2, `${id}: a pulley for each cable`);
+        const [right, left] = parts.filter((p) => p.cls === 'f-limb').map(points);
+        for (const arm of [right, left]) {
+          assert.ok(Math.abs(near(arm[0], arm[1]) - 18) < 0.15, `${id} at ${u}: upper arm ${near(arm[0], arm[1])}`);
+          assert.ok(Math.abs(near(arm[1], arm[2]) - 17) < 0.15, `${id} at ${u}: forearm ${near(arm[1], arm[2])}`);
+        }
+        // The mirror line is the middle of the body: what one arm does above it, the other does below.
+        const middle = (right[0][1] + left[0][1]) / 2;
+        right.forEach((p, i) => {
+          assert.ok(Math.abs(p[0] - left[i][0]) < 0.11 && Math.abs((p[1] + left[i][1]) / 2 - middle) < 0.11, `${id} at ${u}: joint ${i}`);
+        });
+        const hands = [right[2], left[2]];
+        for (const cable of parts.filter((p) => p.cls === 'f-cable').map(points)) {
+          assert.ok(hands.some((hand) => near(hand, cable[1]) < 0.11), `${id} at ${u}: a cable ends away from the hands`);
+          assert.ok(pulleys.some((p) => near([p.cx, p.cy], cable[0]) < 0.11), `${id} at ${u}: a cable starts away from its pulley`);
+        }
+      }
+    }
+    // The fly ends with the hands together in front; the reverse fly ends with the arms out wide.
+    const span = (id, u) => { const [right, left] = formParts(id, u).filter((p) => p.cls === 'f-limb').map(points); return Math.abs(right[2][1] - left[2][1]); };
+    assert.ok(span('cable-fly', 0) > 80 && span('cable-fly', 1) < 6);
+    assert.ok(span('cable-reverse-fly', 0) < 12 && span('cable-reverse-fly', 1) > 80);
+  });
+
+  test('in a chin-up the elbows stay in: the forearm hangs straight under the hand all the way up', () => {
+    const points = (part) => part.d.slice(1).split('L').map((pair) => pair.split(' ').map(Number));
+    assert.equal(FORMS['chin-up'].tuck, true);
+    assert.ok(!FORMS['pull-up'].tuck, 'the pull-up is the wide one, elbows out');
+    for (const u of STEPS) {
+      const arms = formParts('chin-up', u).filter((p) => p.cls === 'f-limb').map(points).filter((arm) => arm.length === 3 && arm[2][1] < arm[0][1]);
+      assert.equal(arms.length, 2, `two arms reach up at ${u}`);
+      for (const [shoulder, elbow, hand] of arms) {
+        assert.ok(Math.abs(elbow[0] - hand[0]) < 0.11, `at ${u} the elbow is under the hand`);
+        assert.ok(Math.abs(near(elbow, hand) - 17) < 0.11, `at ${u} the forearm is ${near(elbow, hand)} long`);
+        assert.ok(near(shoulder, elbow) <= 18.31, `at ${u} the upper arm is ${near(shoulder, elbow)} long`);
+      }
+    }
+    // Narrower than the pull-up, and it finishes as high.
+    assert.ok(FORMS['chin-up'].start.grip[0] < FORMS['pull-up'].start.grip[0]);
+    assert.equal(FORMS['chin-up'].end.rise, FORMS['pull-up'].end.rise);
   });
 });
 

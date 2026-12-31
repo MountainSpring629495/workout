@@ -144,6 +144,21 @@ describe('styles.css', () => {
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
   });
 
+  test('nothing on the page is left "animating" once it has arrived: only the screen that leaves holds its last frame', () => {
+    // An animation that keeps its end state stays on the element for as long as the rule applies. The browser
+    // tests wait for the page to be still, and so does anything else that asks the page what is moving.
+    const holding = [...css.matchAll(/([^{}]+)\{[^{}]*animation:[^;{}]*\b(forwards|both)\b[^;{}]*;?[^{}]*\}/g)].map((m) => m[1].trim());
+    assert.ok(holding.length >= 5, `found ${holding.length} rules`);
+    for (const selector of holding) assert.match(selector, /^(\.screen-ghost\.leave-[a-z-]+|\.boot)$/, `${selector} holds its last frame`);
+    // Put into the layer behind the app, the screen that leaves would play every arrival in it again. It leaves as it stood.
+    assert.match(css, /\.screen-ghost \*, \.screen-ghost \*::before, \.screen-ghost \*::after\s*\{\s*animation:\s*none !important;\s*\}/);
+    // The screen that leaves is kept out of the page's own tree, and with less motion it is not kept at all.
+    const shell = read('app.js');
+    assert.match(shell, /attachShadow\(\{ mode: 'closed' \}\)/);
+    assert.match(shell, /&& !reducedMotion\(\)\) ghosts\.show\(/);
+    assert.match(read('ui.js'), /export function flip\(selector, change\) \{\n  if \(lessMotion\(\)\) return change\(\);/);
+  });
+
   test('what floats turns solid when the phone asks for less transparency, and lines firmer when it asks for more contrast', () => {
     const calm = css.match(/@media \(prefers-reduced-transparency: reduce\)\s*\{\s*:root\s*\{([^}]*)\}/);
     assert.ok(calm, 'there is no Reduce Transparency block');

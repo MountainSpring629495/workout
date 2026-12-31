@@ -1,0 +1,45 @@
+/**
+ * Where each source of the exercise library can be read. The app itself
+ * carries no links (it asks no other site for anything): they are here, and
+ * tools/list-library.mjs writes them into LIBRARY.md. The keys are those of
+ * SOURCES in exercises.js; tests/exercises.test.js fails if the two differ.
+ */
+export const LINKS = {
+  'ace-abs': 'https://www.acefitness.org/about-ace/press-room/press-releases/246/american-council-on-exercise-ace-sponsored-study-reveals-best-and-worst-abdominal-exercises/',
+  'ace-back': 'https://www.acefitness.org/continuing-education/certified/april-2018/6959/ace-sponsored-research-what-is-the-best-back-exercise/',
+  'ace-biceps': 'https://www.acefitness.org/education-and-resources/professional/prosource/august-2014/4933/ace-study-reveals-best-biceps-exercises/',
+  'ace-chest': 'https://www.acefitness.org/certifiednewsarticle/2884/ace-sponsored-research-top-3-most-effective-chest-exercises/',
+  'ace-glutes': 'https://www.acefitness.org/getfit/GlutesStudy2006.pdf',
+  'ace-hamstrings': 'https://www.acefitness.org/continuing-education/certified/february-2018/6896/ace-sponsored-research-what-is-the-best-exercise-for-the-hamstrings/',
+  'ace-shoulders': 'https://www.acefitness.org/continuing-education/prosource/september-2014/4972/dynamite-delts-ace-research-identifies-top-shoulder-exercises/',
+  'ace-triceps': 'https://www.acefitness.org/about-ace/press-room/press-releases/2718/american-council-on-exercise-study-highlights-most-effective-triceps-exercises/',
+  'boren-2011': 'https://pubmed.ncbi.nlm.nih.gov/22034614/',
+  'calatayud-2015': 'https://pubmed.ncbi.nlm.nih.gov/24983847/',
+  'coratella-2020': 'https://pubmed.ncbi.nlm.nih.gov/32824894/',
+  'ekstrom-2007': 'https://pubmed.ncbi.nlm.nih.gov/18560185/',
+  'escamilla-2010': 'https://pubmed.ncbi.nlm.nih.gov/20436242/',
+  'fenwick-2009': 'https://pubmed.ncbi.nlm.nih.gov/19197209/',
+  'gullett-2009': 'https://pubmed.ncbi.nlm.nih.gov/19002072/',
+  'haroy-2019': 'https://researchprofiles.ku.dk/da/publications/the-adductor-strengthening-programme-prevents-groin-problems-amon/',
+  'incline-preacher-2025': 'https://pubmed.ncbi.nlm.nih.gov/39809454/',
+  'kikuchi-2017': 'https://pubmed.ncbi.nlm.nih.gov/29541130/',
+  'kinoshita-2023': 'https://www.frontiersin.org/articles/10.3389/fphys.2023.1272106/full',
+  'krause-neto-2020': 'https://pubmed.ncbi.nlm.nih.gov/32132843/',
+  'kubo-2019': 'https://pubmed.ncbi.nlm.nih.gov/31230110/',
+  'lauver-2016': 'https://pubmed.ncbi.nlm.nih.gov/25799093/',
+  'lehman-2004': 'https://link.springer.com/article/10.1186/1476-5918-3-4',
+  'maeo-2022': 'https://pubmed.ncbi.nlm.nih.gov/35819335/',
+  'mcgill-2009': 'https://pubmed.ncbi.nlm.nih.gov/19154838/',
+  'plotkin-2023': 'https://pubmed.ncbi.nlm.nih.gov/37877099/',
+  'reinold-2004': 'https://pubmed.ncbi.nlm.nih.gov/15296366/',
+  'rodriguez-ridao-2020': 'https://www.mdpi.com/1660-4601/17/19/7339',
+  'saeterbakken-2011': 'https://pubmed.ncbi.nlm.nih.gov/21225489/',
+  'saeterbakken-2013': 'https://pubmed.ncbi.nlm.nih.gov/23096062/',
+  'saeterbakken-2015': 'https://www.thieme-connect.com/products/ejournals/pdf/10.1055/s-0034-1398646.pdf',
+  'signorile-2002': 'https://pubmed.ncbi.nlm.nih.gov/12423182/',
+  'speirs-2016': 'https://pubmed.ncbi.nlm.nih.gov/26200193/',
+  'van-dyk-2019': 'https://bjsm.bmj.com/content/53/21/1362',
+  'vispute-2011': 'https://pubmed.ncbi.nlm.nih.gov/21804427/',
+  'youdas-2010': 'https://pubmed.ncbi.nlm.nih.gov/21068680/',
+  'zebis-2013': 'https://bjsm.bmj.com/content/47/18/1192',
+};

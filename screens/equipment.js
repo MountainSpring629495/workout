@@ -2,6 +2,7 @@
 
 import { h, icon, counter, toggle, numberField, parseNumber } from '../ui.js';
 import * as E from '../engine.js';
+import { weeklyTarget } from '../session.js';
 import { STANDARD_PLATES, HORN_PLATE_SIZES, DUMBBELL_PRESETS, dumbbellPreset } from '../model.js';
 import { fmtWeight, WEEK_ORDER, WEEKDAYS_LONG } from '../format.js';
 import { group, row, note } from './parts.js';
@@ -165,12 +166,15 @@ export function dumbbellEditor(app) {
           : null)),
     preset ? note(`The ${preset.weights.length} settings of a pair of ${preset.name} dumbbells, ${fmtWeight(preset.weights[0])} to ${fmtWeight(preset.weights[preset.weights.length - 1])} lb each.`) : null,
     note('Weights are per dumbbell. For one pair, fill in From only. Tap a weight to remove it.'),
-    note('Dumbbell alternates in the program stay unavailable until weights are listed here.'),
+    note('Until weights are listed here, dumbbell alternates stay unavailable, and a dumbbell lift in a program of your own has nothing to load.'),
   ];
 }
 
+const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'];
+
 export function daysEditor(app) {
   const days = app.doc.settings.trainingDays;
+  const target = weeklyTarget(app.doc);
   const flip = (day) => app.update((doc) => {
     const set = new Set(doc.settings.trainingDays);
     if (set.has(day)) set.delete(day); else set.add(day);
@@ -185,9 +189,10 @@ export function daysEditor(app) {
           onclick: () => flip(day),
         }, WEEKDAYS_LONG[day].charAt(0));
       }))),
-    note(days.length === 4
-      ? 'Four training days a week. The next workout is always the next in the rotation, so a missed day never skips a session.'
-      : `The program is built for four sessions a week. You have picked ${days.length}.`),
+    // A full week is one workout of each day of the program: four for the two that are built in.
+    note(days.length === target
+      ? `${COUNT[target]} training ${target === 1 ? 'day' : 'days'} a week. The next workout is always the next in the rotation, so a missed day never skips a session.`
+      : `The program is built for ${COUNT[target].toLowerCase()} ${target === 1 ? 'session' : 'sessions'} a week. You have picked ${days.length}.`),
   ];
 }
 

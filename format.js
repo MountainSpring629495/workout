@@ -83,15 +83,15 @@ export function setsText(sets, bodyweight = false) {
   return sets.map((s) => `${fmtWeight(s.weight)} ${TIMES} ${s.reps}`).join(' \u00b7 ');
 }
 
-/** How to load a weight, in words. */
-export function breakdownText(b) {
+/** How to load a weight, in words. `one`: the lift uses a single dumbbell. */
+export function breakdownText(b, one = false) {
   if (!b) return '';
   const list = (plates) => plates.map(fmtWeight).join(' + ');
   switch (b.kind) {
     case 'bar': return b.perSide.length ? `${list(b.perSide)} per side` : 'Bar only';
     case 'landmine': return b.plates.length ? `${list(b.plates)} on the end` : 'No plates, bar only';
     case 'cable': return b.horn.length ? `Pin at ${fmtWeight(b.pin)}, plus ${list(b.horn)} on the horn` : `Pin at ${fmtWeight(b.pin)}`;
-    case 'dumbbell': return `${fmtWeight(b.each)} in each hand`;
+    case 'dumbbell': return one ? 'One dumbbell' : `${fmtWeight(b.each)} in each hand`;
     default: return '';
   }
 }

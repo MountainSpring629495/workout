@@ -3,10 +3,10 @@
  * set, and the rest timer. A workout that goes to plan takes one tap per set.
  */
 
-import { h, icon, stepper, openSheet, confirmSheet, toast } from '../ui.js';
+import { h, icon, stepper, openSheet, confirmSheet, toast, flip } from '../ui.js';
 import * as E from '../engine.js';
 import * as S from '../session.js';
-import { EXERCISES, dayById } from '../program.js';
+import { EXERCISES } from '../program.js';
 import { fmtClock, fmtWeight, lb, setsText, breakdownText } from '../format.js';
 import { navBar } from './parts.js';
 import { formFigure, formWell, replayForm } from './formview.js';
@@ -27,8 +27,12 @@ function guidance(entry, v) {
     rows.push(['Load', 'Bodyweight, reps only']);
     if (v.last) rows.push(['Last Time', setsText(v.last.entry.sets, true)]);
     rows.push(['Goal', `${hi} reps on every set`]);
+  } else if (v.list.length === 0) {
+    // A dumbbell lift in a program of the owner's own, with the dumbbells since taken off the list.
+    rows.push(['Load', 'No dumbbells are listed. Add yours in Settings, under Equipment, or type the weight you use.']);
+    if (v.last) rows.push(['Last Time', setsText(v.last.entry.sets)]);
   } else {
-    const how = breakdownText(v.breakdown) || 'Not one of your standard loads';
+    const how = breakdownText(v.breakdown, v.exercise.one) || 'Not one of your standard loads';
     rows.push(['Load', h('span', null, h('strong', { class: 'load-weight' }, lb(v.weight)), ` \u00b7 ${how}`)]);
     if (v.last) rows.push(['Last Time', setsText(v.last.entry.sets)]);
     if (firstTime) rows.push(['First Time', START_TIP]);
@@ -90,7 +94,11 @@ function setRow(app, ei, set, si, v, current) {
       class: `check${done ? ' is-done' : ''}`, type: 'button', 'aria-pressed': String(done),
       'aria-label': done ? `Set ${si + 1} done. Tap to undo.` : `Complete set ${si + 1}`,
       dataset: { action: 'complete' },
-      onclick: () => app.toggleSet(ei, si),
+      onclick: () => {
+        // A lift with a weight on it is not logged at no weight (a dumbbell lift with no dumbbells listed starts there).
+        if (!done && !v.bodyweight && !(set.weight > 0)) { toast('Enter the weight first'); return; }
+        app.toggleSet(ei, si);
+      },
     }, icon('check', 24)));
 }
 
@@ -116,7 +124,7 @@ function openCard(app, entry, ei) {
       h('div', { class: 'ex-tools' },
         h('button', {
           class: `icon-btn is-plain cues-toggle${showCues ? ' is-on' : ''}`, type: 'button', 'aria-expanded': String(showCues), 'aria-label': 'How to do it',
-          onclick: () => app.view((ui) => { ui.cuesOpen[entry.exerciseId] = !showCues; }),
+          onclick: () => flip('.ex[data-key]', () => app.view((ui) => { ui.cuesOpen[entry.exerciseId] = !showCues; })),
         }, icon('info', 24)),
         v.alternate
           ? h('button', { class: 'icon-btn is-plain', type: 'button', 'aria-label': 'Swap exercise', dataset: { action: 'swap' }, onclick: () => swapSheet(app, ei) }, icon('swap', 24))
@@ -128,13 +136,13 @@ function openCard(app, entry, ei) {
     h('div', { class: `sets${v.bodyweight ? ' is-bodyweight' : ''}` },
       h('div', { class: 'sets-head', 'aria-hidden': 'true' },
         h('span', null, 'Set'),
-        h('span', null, v.bodyweight ? '' : ex.load === 'dumbbell' ? 'lb each' : 'lb'),
+        h('span', null, v.bodyweight ? '' : ex.load === 'dumbbell' && !ex.one ? 'lb each' : 'lb'),
         h('span', null, ex.perSide ? 'Reps per side' : 'Reps'),
         h('span', null)),
       entry.sets.map((set, si) => setRow(app, ei, set, si, v, si === next))),
     h('div', { class: 'ex-actions' },
-      h('button', { class: 'btn-text', type: 'button', dataset: { action: 'add-set' }, onclick: () => app.update((doc) => S.addSet(doc, ei)) }, icon('plus', 18), 'Add Set'),
-      extra ? h('button', { class: 'btn-text is-muted', type: 'button', dataset: { action: 'remove-set' }, onclick: () => app.update((doc) => S.removeExtraSet(doc, ei)) }, 'Remove Set') : null));
+      h('button', { class: 'btn-text', type: 'button', dataset: { action: 'add-set' }, onclick: () => flip('.ex[data-key]', () => app.update((doc) => S.addSet(doc, ei))) }, icon('plus', 18), 'Add Set'),
+      extra ? h('button', { class: 'btn-text is-muted', type: 'button', dataset: { action: 'remove-set' }, onclick: () => flip('.ex[data-key]', () => app.update((doc) => S.removeExtraSet(doc, ei))) }, 'Remove Set') : null));
 }
 
 function closedCard(app, entry, ei) {
@@ -150,7 +158,8 @@ function closedCard(app, entry, ei) {
     if (!v.bodyweight && v.record?.target != null) sub += ` \u00b7 ${lb(v.weight)}`;
   }
   return h('section', { class: `ex is-closed is-${status}`, key: `ex-${ei}`, dataset: { exercise: entry.exerciseId, index: ei } },
-    h('button', { class: 'ex-row', type: 'button', 'aria-expanded': 'false', onclick: () => app.update((doc) => S.openEntry(doc, ei)) },
+    // The list rearranges itself around the one that opens: the rows slide to their new places.
+    h('button', { class: 'ex-row', type: 'button', 'aria-expanded': 'false', onclick: () => flip('.ex[data-key]', () => app.update((doc) => S.openEntry(doc, ei))) },
       h('span', { class: 'ex-badge' }, v.complete ? icon('check', 16) : String(ei + 1)),
       h('span', { class: 'ex-row-text' },
         h('span', { class: 'ex-row-name' }, v.exercise.name),
@@ -275,7 +284,7 @@ export function workoutScreen(app) {
       body: h('div', { class: 'empty' }, 'No workout in progress.'),
     };
   }
-  const day = dayById(active.dayId);
+  const day = S.dayById(app.doc, active.dayId) || { name: S.dayNameOf(app.doc, active) };
   const p = S.activeProgress(active);
   const now = app.now();
   const rest = S.restView(active, now);

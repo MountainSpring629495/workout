@@ -6,7 +6,7 @@
  * for its own files, and the Content Security Policy in index.html enforces it.
  */
 
-import { h, morph, icon, closeAllSheets, toast } from './ui.js';
+import { h, morph, icon, closeAllSheets, toast, flip } from './ui.js';
 import * as store from './storage.js';
 import * as S from './session.js';
 import { defaultDoc } from './model.js';
@@ -18,11 +18,13 @@ import { setupScreen } from './screens/setup.js';
 import { todayScreen } from './screens/today.js';
 import { workoutScreen } from './screens/workout.js';
 import { summaryScreen } from './screens/summary.js';
-import { progressScreen, historyScreen } from './screens/progress.js';
+import { progressScreen, historyScreen, resetPager } from './screens/progress.js';
 import { liftScreen } from './screens/lift.js';
 import { themeScreen, appIconScreen, installScreen } from './screens/appearance.js';
 import { profileScreen } from './screens/profile.js';
 import { programScreen } from './screens/program.js';
+import { builderScreen } from './screens/builder.js';
+import { libraryScreen } from './screens/library.js';
 import { settingsScreen, equipmentScreen, exportBackup } from './screens/settings.js';
 
 const TABS = [
@@ -40,9 +42,14 @@ const ROUTES = {
   theme: themeScreen,
   appicon: appIconScreen,
   profile: profileScreen,
+  builder: builderScreen,
+  library: libraryScreen,
   lift: liftScreen,
   history: historyScreen,
 };
+
+/** The screens that can be opened before set-up is finished: a program of the owner's own is built there too. */
+const SETUP_ROUTES = new Set(['builder', 'library']);
 
 /** A workout opened again within this time comes straight back; an older one waits on Today. */
 const REOPEN_WITHIN_MS = 6 * 60 * 60 * 1000;
@@ -58,6 +65,8 @@ const freshUi = () => ({
   cuesOpen: {},
   progress: { view: 'overview', exerciseId: null, metric: 'e1rm', range: '12w', dayId: null, load: 'sets', table: {} },
   dumbbellForm: null,
+  // What the exercise library is narrowed to: what was typed, and one muscle group or none.
+  library: { query: '', group: null },
 });
 
 const isField = (el) => Boolean(el) && /^(INPUT|TEXTAREA)$/.test(el.tagName);
@@ -222,10 +231,10 @@ const app = {
   /** Resolves when every change so far has been written. */
   idle: () => saveChain,
 
-  /** Say how the next screen arrives: 'push', 'pop' or 'tab'. */
+  /** Say how the next screen arrives: 'push', 'pop', 'tab', or 'tab-next' and 'tab-prev' for a tab to the right or the left. */
   entering(kind) {
     app.ui.enter = kind;
-    app.ui.enterUntil = performance.now() + 450;
+    app.ui.enterUntil = performance.now() + 520;
   },
 
   go(route) {
@@ -254,7 +263,8 @@ const app = {
       if (main) main.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
       return;
     }
-    app.entering(app.ui.tab === id ? 'pop' : 'tab');
+    const order = (tab) => TABS.findIndex((t) => t.id === tab);
+    app.entering(app.ui.tab === id ? 'pop' : order(id) > order(app.ui.tab) ? 'tab-next' : 'tab-prev');
     app.ui.stack = [];
     app.ui.tab = id;
     render();
@@ -286,7 +296,8 @@ const app = {
 
   toggleSet(entryIndex, setIndex) {
     sound.unlock();
-    const result = app.update((doc) => S.toggleSet(doc, entryIndex, setIndex, app.now()));
+    // Finishing an exercise opens the next one: the list slides to its new order.
+    const result = flip('.ex[data-key]', () => app.update((doc) => S.toggleSet(doc, entryIndex, setIndex, app.now())));
     if (result.allDone) revealFinish();
     return result;
   },
@@ -407,11 +418,13 @@ function errorScreen(error) {
 function currentScreen() {
   const { doc, ui } = app;
   if (ui.install && !app.standalone) return { id: 'install', tabs: false, screen: installScreen(app) };
-  if (!doc.setupComplete) return { id: 'setup', tabs: false, screen: setupScreen(app) };
   const top = ui.stack[ui.stack.length - 1];
+  if (!doc.setupComplete && !(top && SETUP_ROUTES.has(top.name))) return { id: 'setup', tabs: false, screen: setupScreen(app) };
   if (top && ROUTES[top.name]) {
-    // A workout has the screen to itself, and so does the summary of one just finished. Anything else keeps the tab bar.
-    const tabs = top.name !== 'workout' && !(top.name === 'summary' && top.fresh);
+    // A workout has the screen to itself, and so do the summary of one just finished and the library while
+    // exercises are being picked from it. Anything else keeps the tab bar, once there is one.
+    const alone = top.name === 'workout' || (top.name === 'summary' && top.fresh) || (top.name === 'library' && top.pick);
+    const tabs = doc.setupComplete && !alone;
     return { id: top.name, tabs, screen: ROUTES[top.name](app, top) };
   }
   const tab = TABS.find((t) => t.id === ui.tab) || TABS[0];
@@ -496,6 +509,61 @@ function applyAppearance() {
   }
 }
 
+/*
+ * The screen that is being left. It does not just vanish: it moves off as the
+ * new one arrives (see "Motion" in the styles). To do that it is taken off
+ * the page and put in a layer of its own behind the app. That layer is a
+ * closed tree, given the page's own styles, so nothing that looks for
+ * something on the page (a tap, a test, the app itself) ever finds the old
+ * screen there.
+ */
+const ghosts = {
+  root: null,
+  host: null,
+  failed: false,
+  count: 0,
+
+  layer() {
+    if (this.root || this.failed) return this.root;
+    try {
+      const host = h('div', { class: 'ghosts', 'aria-hidden': 'true' });
+      const shadow = host.attachShadow({ mode: 'closed' });
+      const sheet = new CSSStyleSheet();
+      const rules = [];
+      for (const styles of document.styleSheets) for (const rule of styles.cssRules) rules.push(rule.cssText);
+      sheet.replaceSync(rules.join('\n'));
+      shadow.adoptedStyleSheets = [sheet];
+      document.getElementById('frame').append(host);
+      this.root = shadow;
+      this.host = host;
+    } catch {
+      // A browser that cannot do this shows the new screen arriving, and nothing of the old one.
+      this.failed = true;
+    }
+    return this.root;
+  },
+
+  show(screen, kind, scrollTop) {
+    const layer = this.layer();
+    if (!layer) return;
+    screen.removeAttribute('id');
+    for (const el of screen.querySelectorAll('[id]')) el.removeAttribute('id');
+    screen.setAttribute('class', `${screen.getAttribute('class').replace(/\benter-\S+/g, '').trim()} screen-ghost leave-${kind}`);
+    screen.inert = true;
+    layer.replaceChildren(screen);
+    // Taken off the page and put back, it would be at its top again.
+    screen.scrollTop = scrollTop;
+    // The layer cannot be looked into, so it says what it holds: how many screens have passed through it, and how many are there now.
+    const note = () => { this.host.dataset.shown = String(this.count); this.host.dataset.now = String(layer.childElementCount); };
+    this.count += 1;
+    this.host.dataset.last = screen.dataset.key || '';
+    note();
+    const gone = () => { if (screen.parentNode === layer) { screen.remove(); note(); } };
+    screen.addEventListener('animationend', (event) => { if (event.target === screen) gone(); });
+    setTimeout(gone, 800);
+  },
+};
+
 function render() {
   if (!root) return;
   applyAppearance();
@@ -508,10 +576,13 @@ function render() {
   }
   const { screen } = view;
   const key = screen.key || view.id;
+  if (view.id !== 'progress') resetPager();
   const entering = app.ui.enter && app.ui.enterUntil > performance.now() ? app.ui.enter : null;
 
   const live = document.getElementById('screen');
-  if (live && shownKey != null) scrollMemo.set(shownKey, live.scrollTop);
+  const scrolled = live ? live.scrollTop : 0;
+  if (live && shownKey != null) scrollMemo.set(shownKey, scrolled);
+  const changed = key !== shownKey;
 
   // What floats at the bottom, over the content: a screen's own actions, the tab bar, or both.
   const dock = screen.bottom || view.tabs
@@ -521,6 +592,8 @@ function render() {
     : null;
   // What floats at the top: a pushed screen's bar, a tab's small title, or only the fade under the status area.
   const bar = screen.bar || navBar();
+  // What is in the bar changes with the screen: it arrives with it.
+  if (entering) bar.classList.add('nav-in');
   // The content starts below the bar wherever the bar holds a title or a button from the outset.
   const empty = !bar.querySelector('.nav-back, .nav-action') && (bar.classList.contains('is-large') || bar.classList.contains('is-bare'));
   const under = empty ? '' : ' has-bar';
@@ -529,10 +602,11 @@ function render() {
     bar,
     dock));
   noteDock();
+  // The screen that was left moves off as the new one moves in.
+  if (changed && entering && live && !live.isConnected && !reducedMotion()) ghosts.show(live, entering, scrolled);
 
   const active = app.doc.activeSession;
   const inWorkout = view.id === 'workout' && Boolean(active);
-  const changed = key !== shownKey;
   if (changed) {
     shownKey = key;
     const remembered = entering === 'push' ? 0 : scrollMemo.get(key) || 0;

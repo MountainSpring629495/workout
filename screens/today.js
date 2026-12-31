@@ -2,7 +2,6 @@
 
 import { h, icon } from '../ui.js';
 import * as S from '../session.js';
-import { dayById } from '../program.js';
 import { fmtDate, fmtMinutes, lb, WEEK_ORDER, WEEKDAYS_SHORT, WEEKDAYS_LONG } from '../format.js';
 import { titleBar, navBar, banner } from './parts.js';
 
@@ -55,7 +54,7 @@ function nextTrainingDay(trainingDays, today) {
 function workoutCard(app, week) {
   const doc = app.doc;
   const active = doc.activeSession;
-  const day = active ? dayById(active.dayId) : S.nextDay(doc);
+  const day = active ? S.dayById(doc, active.dayId) : S.nextDay(doc);
   const plan = S.planDay(doc, day);
   const trainingDay = doc.settings.trainingDays.includes(week.today);
 
@@ -70,7 +69,7 @@ function workoutCard(app, week) {
     const p = S.activeProgress(active);
     meta = `${p.done} of ${p.planned} sets done`;
   } else {
-    meta = `${plan.length} exercises \u00b7 about ${fmtMinutes(S.dayEstimateMinutes(doc, day))}`;
+    meta = `${plan.length} ${plan.length === 1 ? 'exercise' : 'exercises'} \u00b7 about ${fmtMinutes(S.dayEstimateMinutes(doc, day))}`;
   }
 
   let aside = null;
@@ -87,7 +86,8 @@ function workoutCard(app, week) {
       quiet ? 'Start Anyway' : 'Start Workout');
 
   // What each exercise will ask for: the weight to load, where there is one yet.
-  const load = (p) => (p.exercise.load === 'bodyweight' ? 'Bodyweight' : p.target != null ? lb(p.target) : '');
+  // A lift in a program of the owner's own may need dumbbells that have since been taken off the list: it says so.
+  const load = (p) => (p.exercise.load === 'bodyweight' ? 'Bodyweight' : p.start == null ? 'Needs dumbbells' : p.target != null ? lb(p.target) : '');
 
   return h('section', { class: `card next is-${state}`, key: 'next' },
     h('p', { class: 'card-label' }, label),
@@ -105,7 +105,7 @@ function weekCard(app, week) {
   return h('section', { class: 'card week', key: 'week' },
     h('div', { class: 'week-top' },
       h('h2', { class: 'card-title' }, 'This Week'),
-      h('p', { class: 'week-count' }, h('span', { class: 'week-num' }, String(week.thisWeek)), ` of ${week.target} sessions`)),
+      h('p', { class: 'week-count' }, h('span', { class: 'week-num' }, String(week.thisWeek)), ` of ${week.target} ${week.target === 1 ? 'session' : 'sessions'}`)),
     h('div', { class: 'week-days' }, WEEK_ORDER.map((day) => {
       const trained = week.trainedDays.has(day);
       const planned = trainingDays.includes(day);

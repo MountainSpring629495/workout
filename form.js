@@ -16,6 +16,11 @@
  * side, facing right. A limb is either told where its end is (`hand`, `foot`)
  * and bends to reach it, or is given its two angles outright (`upper` and
  * `fore`, `thigh` and `shin`): 0 is straight down, 90 forward, 180 straight up.
+ *
+ * A figure on its knees is written from the knee instead of the hip: `knee` is
+ * where the knee rests and `tilt` how far the thigh leans forward from upright.
+ * The hip then swings about the knee on a true arc, and a leg marked `kneel`
+ * keeps its knee on that spot.
  */
 
 export const VIEW = { width: 240, height: 150 };
@@ -79,7 +84,8 @@ function between(a, b, u) {
 /* ------------------------------------------------------------------ */
 
 function solveSide(pose) {
-  const hip = pose.hip;
+  // On the knees, the hip is where the thigh puts it: one thigh's length from the planted knee.
+  const hip = pose.hip || add(pose.knee, up(pose.tilt || 0), B.thigh);
   const lean = pose.lean || 0;
   const curl = pose.curl || 0;
   // The spine is two halves, so that a crunch can round it.
@@ -108,7 +114,10 @@ function solveSide(pose) {
   const leg = (spec) => {
     let knee;
     let ankle;
-    if (spec.foot) {
+    if (spec.kneel) {
+      knee = pose.knee;
+      ankle = add(knee, dir(spec.shin), B.shin);
+    } else if (spec.foot) {
       const r = reach(hip, spec.foot, B.thigh, B.shin, spec.bend ?? 1);
       miss = Math.max(miss, r.miss);
       knee = r.mid;
@@ -169,7 +178,7 @@ function scenery(items, box) {
   const ceiling = box ? FLOOR - box[1] + 6 : 132;
   const out = [{ tag: 'path', cls: 'f-floor', d: line([[left, 0], [right, 0]]) }];
   for (const it of items) {
-    if (it.type === 'pad') out.push(limb('f-pad', [it.from, it.to]));
+    if (it.type === 'pad') out.push(limb(it.thin ? 'f-pad is-thin' : 'f-pad', [it.from, it.to]));
     else if (it.type === 'strut') out.push(limb('f-strut', [it.from, it.to]));
     else if (it.type === 'rail') out.push(limb('f-rail', [[it.x, 1], [it.x, ceiling]]));
     else if (it.type === 'post') out.push(limb('f-rail', [[it.x, 1], [it.x, it.top > 100 ? ceiling : it.top]]), dot('f-pulley', it.pulley, 3.2));
@@ -225,7 +234,15 @@ function frontParts(pose, form, ghost = '') {
   const arm = (side) => {
     const shoulder = [MID + side * 12.5, shoulderY];
     if (pose.grip) {
-      const r = reach(shoulder, [MID + side * pose.grip[0], pose.grip[1]], B.upper, B.fore, -side);
+      const hand = [MID + side * pose.grip[0], pose.grip[1]];
+      if (form.tuck) {
+        // Elbows kept in front of the body: the forearm hangs straight under the hand, and the
+        // upper arm points at the viewer, so it is drawn as short as it then looks.
+        const elbow = add(hand, [0, -B.fore]);
+        miss = Math.max(miss, dist(shoulder, elbow) - B.upper);
+        return { shoulder, elbow, hand };
+      }
+      const r = reach(shoulder, hand, B.upper, B.fore, -side);
       miss = Math.max(miss, r.miss);
       return { shoulder, elbow: r.mid, hand: r.end };
     }
@@ -263,26 +280,43 @@ function frontParts(pose, form, ghost = '') {
   return Object.assign(parts, { miss });
 }
 
-/** From above, facing right: the hands press out from the chest while a cable pulls from one side. */
+/**
+ * From above, facing right. Either both hands go to one point in front of the
+ * chest (`hands`: how far forward), as when they press out against a cable
+ * from one side. Or the arms sweep (`sweep`: 0 is straight ahead, 90 out to
+ * the side, less than 0 across the middle), each the mirror of the other, with
+ * the slight bend at the elbow that the cues ask for. A cable goes to the
+ * point between the hands, or to the hand it names: 'left' is the figure's
+ * own left, at the top of the picture.
+ */
 function topParts(pose, form, ghost = '') {
   const cy = 72;
   const x = 100;
-  const hands = [pose.hands, cy];
   let miss = 0;
   const arm = (side) => {
     const shoulder = [x + 1, cy + side * 15];
-    const r = reach(shoulder, hands, B.upper, B.fore, side);
+    if (pose.sweep != null) {
+      const out = (a) => [Math.cos(rad(a)), side * Math.sin(rad(a))];
+      const elbow = add(shoulder, out(pose.sweep), B.upper);
+      return [shoulder, elbow, add(elbow, out(pose.sweep - 12), B.fore)];
+    }
+    const r = reach(shoulder, [pose.hands, cy], B.upper, B.fore, side);
     miss = Math.max(miss, r.miss);
     return [shoulder, r.mid, r.end];
   };
+  const right = arm(-1);
+  const left = arm(1);
   const parts = [
-    limb(`f-limb${ghost}`, arm(-1)),
-    limb(`f-limb${ghost}`, arm(1)),
+    limb(`f-limb${ghost}`, right),
+    limb(`f-limb${ghost}`, left),
     limb(`f-torso is-across${ghost}`, [[x, cy - 15], [x, cy + 15]]),
     dot(`f-head is-over${ghost}`, [x + 2, cy], B.head + 0.8),
   ];
+  const hands = { left: left[2], right: right[2] };
   for (const it of form.hold) {
-    if (it.type === 'cable') parts.push(limb(`f-cable${ghost}`, [it.from, hands]), dot(`f-load${ghost}`, hands, 3.4));
+    if (it.type !== 'cable') continue;
+    const at = hands[it.at] || [pose.hands, cy];
+    parts.push(limb(`f-cable${ghost}`, [it.from, at]), dot(`f-load${ghost}`, at, 3.4));
   }
   return Object.assign(parts, { miss });
 }
@@ -294,6 +328,15 @@ function topParts(pose, form, ghost = '') {
 const ANK = B.ankle;
 const flat = (x, extra = {}) => ({ foot: [x, ANK], ...extra });
 const hang = { upper: 2, fore: 4 };
+
+/** A leg at full stretch, and the back from hip to shoulder. */
+const LEG = B.thigh + B.shin;
+const SPINE = B.torso - 2.5;
+const sind = (deg) => Math.sin(rad(deg));
+const cosd = (deg) => Math.cos(rad(deg));
+
+/** A lower leg laid on the floor behind a planted knee. */
+const knelt = { kneel: true, shin: -90, toe: -100, short: true };
 
 /* Benches: a pad is a thick line, a strut a thin one. */
 const flatBench = (from, to, top = 27) => [
@@ -307,6 +350,25 @@ const backedBench = (seatFrom, seatTo, backTop, top = 27) => [
   { type: 'strut', from: [seatFrom + 6, top - 5], to: [seatFrom + 6, 1] },
   { type: 'strut', from: [seatTo - 6, top - 5], to: [seatTo - 6, 1] },
 ];
+
+/**
+ * A bench set for the body that leans on it: the back pad runs along the
+ * torso, on the side it leans to, from `from` to `to` (measured from the hip
+ * toward the head). `posts` are where its legs stand, measured the same way.
+ * With `seat`, a level pad under the hips as well: how far it runs behind and
+ * in front of them.
+ */
+function restBench(hip, lean, { from = 5, to = 46, posts = [], seat = null } = {}) {
+  const off = [-cosd(lean) * 8.45, sind(lean) * 8.45];
+  const on = (k) => add(add(hip, up(lean), k), off);
+  const post = (p) => ({ type: 'strut', from: [p[0], p[1] - 2.6], to: [p[0], 1] });
+  const out = [{ type: 'pad', from: on(from), to: on(to) }, ...posts.map((k) => post(on(k)))];
+  if (seat) {
+    const y = hip[1] - 8.4;
+    out.push({ type: 'pad', from: [hip[0] + seat[0], y], to: [hip[0] + seat[1], y] }, post([hip[0] + seat[0] + 6, y]), post([hip[0] + seat[1] - 6, y]));
+  }
+  return out;
+}
 
 const side = (scene, hold, start, end) => ({ view: 'side', scene, hold, start, end });
 
@@ -339,18 +401,18 @@ function bentRow({ landmine = false } = {}) {
   return side([], hold, inHands(pose, [126, 37.5], 1), inHands(pose, [120, 57], 1));
 }
 
-function benchPress({ smith = false } = {}) {
+function benchPress({ smith = false, dumbbell = false } = {}) {
   const x = 89;
   const lying = { hip: [118, 32.8], lean: -90, leg: flat(150) };
-  return side([...flatBench(58, 134), ...(smith ? [{ type: 'rail', x }] : [])], [{ type: 'bar', at: 'bar' }],
+  return side([...flatBench(58, 134), ...(smith ? [{ type: 'rail', x }] : [])], [{ type: dumbbell ? 'dumbbell' : 'bar', at: 'bar' }],
     pressed(lying, [x, 67]),
     pressed(lying, [x, 45]));
 }
 
-function inclinePress({ dumbbell = false } = {}) {
+function inclinePress({ dumbbell = false, free = false } = {}) {
   const x = 104;
   const lying = { hip: [128, 31.5], lean: -58, leg: flat(158) };
-  const scene = [...backedBench(96, 140, [84, 62]), ...(dumbbell ? [] : [{ type: 'rail', x }])];
+  const scene = [...restBench(lying.hip, lying.lean, { posts: [36], seat: [-4, 18] }), ...(dumbbell || free ? [] : [{ type: 'rail', x }])];
   return side(scene, [{ type: dumbbell ? 'dumbbell' : 'bar', at: 'bar' }],
     pressed(lying, [x, 82]),
     pressed(lying, [x, 60]));
@@ -365,10 +427,11 @@ function shoulderPress({ dumbbell = false } = {}) {
     pressed(seated, [x, 97.8]));
 }
 
-function curl({ cable = true } = {}) {
+function curl({ cable = true, bar = false } = {}) {
   const standing = { hip: [106, STAND], lean: 0, leg: flat(108) };
-  const hold = cable ? [{ type: 'cable', from: [160, 9], at: 'hand' }] : [{ type: 'dumbbell', at: 'hand' }];
-  return side(cable ? [{ type: 'post', x: 166, top: 30, pulley: [160, 9] }] : [], hold,
+  const pulley = cable && !bar;
+  const hold = bar ? [{ type: 'bar', at: 'hand', plate: 7.5 }] : pulley ? [{ type: 'cable', from: [160, 9], at: 'hand' }] : [{ type: 'dumbbell', at: 'hand' }];
+  return side(pulley ? [{ type: 'post', x: 166, top: 30, pulley: [160, 9] }] : [], hold,
     { ...standing, arm: { upper: 3, fore: 8 } },
     { ...standing, arm: { upper: 8, fore: 152 } });
 }
@@ -421,6 +484,162 @@ function lateralRaise({ cable = false } = {}) {
   };
 }
 
+/** Standing, a bar pressed from the collarbones to arm's length overhead. Nothing holds it but the lifter. */
+function overheadPress() {
+  const standing = (lean) => ({ hip: [108, STAND], lean, leg: flat(110) });
+  return side([], [{ type: 'bar', at: 'bar' }],
+    pressed(standing(-4), [116, 90]),
+    pressed(standing(0), [111, 121.6]));
+}
+
+/** A squat with the weight in front: a bar on the front of the shoulders, or one dumbbell held at the chest. */
+function frontSquat({ goblet = false } = {}) {
+  const feet = flat(113);
+  // The hands go where the shoulders go, so what they hold stays over the feet.
+  const arm = goblet ? { upper: 10, fore: 165 } : { upper: 84, fore: 252 };
+  const low = goblet ? { hip: [102, 24], lean: 22 } : { hip: [103, 27], lean: 20 };
+  return side([], [{ type: goblet ? 'dumbbell' : 'bar', at: 'hand' }],
+    { hip: [112, STAND], lean: 4, leg: feet, arm },
+    { ...low, leg: feet, arm });
+}
+
+/** The split squat with the rear foot up on a bench. */
+function bulgarianSplitSquat() {
+  const front = flat(128);
+  const rear = { foot: [75, 30.6], toe: -90, bend: 1 };
+  const at = (hip, lean) => ({ hip, lean, leg: front, leg2: rear, arm: hang });
+  return side(flatBench(40, 76), [{ type: 'dumbbell', at: 'hand' }], at([106, 51.5], 3), at([104, 29], 8));
+}
+
+/** Up onto a box: the foot on it stays there, and the other leaves the floor. */
+function stepUp() {
+  const top = 18.7;
+  const on = { foot: [122, top + ANK], toe: 90, bend: 1 };
+  const box = [{ type: 'block', from: 112, to: 140, top: 18 }, { type: 'strut', from: [115, 13.2], to: [115, 1] }, { type: 'strut', from: [137, 13.2], to: [137, 1] }];
+  return side(box, [{ type: 'dumbbell', at: 'hand' }],
+    { hip: [104, STAND], lean: 6, leg: on, leg2: { foot: [96, ANK], toe: 90, bend: 1 }, arm: hang },
+    { hip: [120, top + STAND], lean: 2, leg: on, leg2: { foot: [102, 26], toe: 30, bend: 1 }, arm: hang });
+}
+
+/**
+ * A straight body, face down, that turns about its toes: `rise` is how far it
+ * has come up from lying flat. The head is to the right.
+ */
+const prone = (toes, rise, more) => ({
+  hip: add(toes, [cosd(rise) * LEG, sind(rise) * LEG]),
+  lean: 90 - rise,
+  leg: { thigh: rise - 90, shin: rise - 90, toe: 20, short: true },
+  ...more,
+});
+
+/**
+ * The hands stay on the floor with the forearms upright over them. The elbows
+ * go out toward the viewer, so the upper arm looks shorter as the chest comes down.
+ */
+function pushUp({ hands = 140.5 } = {}) {
+  const at = (rise, head) => prone([62, 5], rise, { head, arm: { hand: [hands, 3.2], drop: 180 } });
+  return side([], [], at(23, -14), at(5, -26));
+}
+
+/** On the forearms and toes: from lying to a straight line, and back. */
+function plank() {
+  const prop = { hand: [157.9, 3.2], bend: -1 };
+  return side([{ type: 'mat', from: 50, to: 170 }], [],
+    { hip: [110.9, 7.2], lean: 63.6, head: -15, leg: { thigh: -87.6, shin: -87.6, toe: 20, short: true }, arm: prop },
+    prone([58, 5], 11.05, { head: -15, arm: prop }));
+}
+
+/** On one forearm, seen from the front of the body: the hips leave the floor until feet, hips and head are in line. */
+function sidePlank() {
+  const prop = { hand: [72.2, 3.2], bend: 1 };
+  return side([{ type: 'mat', from: 60, to: 184 }], [],
+    { hip: [119.1, 7.2], lean: -63.6, head: 4, leg: { thigh: 86.75, shin: 86.75, toe: 150, short: true }, arm: { upper: 64, fore: 70 }, arm2: prop },
+    { hip: [120.08, 14.86], lean: -78.4, head: 0, leg: { thigh: 78.4, shin: 78.4, toe: 150, short: true }, arm: { upper: 78, fore: 82 }, arm2: prop });
+}
+
+/** The side plank with the top ankle on a bench: the hips rise into line and the lower leg comes up to meet it. */
+function copenhagenPlank() {
+  const on = { foot: [166, 30.5], toe: 150, short: true, bend: 1 };
+  const prop = { hand: [65, 3.2], bend: 1 };
+  const under = (foot) => ({ foot, toe: 150, short: true, bend: 1 });
+  return side([...flatBench(150, 196), { type: 'mat', from: 52, to: 140 }], [],
+    { hip: [116.2, 13], lean: -74.9, head: 4, leg: on, leg2: under([168.5, 4.2]), arm: { upper: 75, fore: 80 }, arm2: prop },
+    { hip: [113.31, 24.67], lean: -96.3, head: 0, leg: on, leg2: under([165, 18.4]), arm: { upper: 96, fore: 96 }, arm2: prop });
+}
+
+/**
+ * Hands on handles that do not move, the body lowered between them. As it
+ * goes down the chest tips forward and the shoulders travel ahead of the
+ * hands, until the upper arms are about level and the forearms still upright.
+ */
+function dip() {
+  const hand = { hand: [124, 70], bend: -1 };
+  const legs = { thigh: 18, shin: -82, toe: -40 };
+  return side([{ type: 'pad', thin: true, from: [110, 65.1], to: [142, 65.1] }, { type: 'strut', from: [142, 65.1], to: [142, 1] }], [],
+    { hip: [117.5, 73.6], lean: 10, leg: legs, arm: hand },
+    { hip: [123.25, 62.7], lean: 30, leg: legs, arm: hand });
+}
+
+/**
+ * Under a bar that does not move, heels on the floor, the body kept straight
+ * and pulled up to it. The head is to the left. Hanging, the arms are straight;
+ * at the top the forearms stand under the bar and the elbows have gone past the back.
+ */
+function invertedRow() {
+  const heels = [168, 4];
+  const bar = [104.6, 59.7];
+  const at = (rise, drop) => ({
+    hip: add(heels, [-cosd(rise) * LEG, sind(rise) * LEG]),
+    lean: rise - 90,
+    leg: { thigh: 90 - rise, shin: 90 - rise, toe: 150, short: true },
+    arm: { hand: bar, drop },
+  });
+  // The bar is the Smith machine's, locked in place: its upright is drawn, but the bar goes nowhere.
+  return side([{ type: 'strut', from: [bar[0], 1], to: [bar[0], 78] }, { type: 'beam', at: bar }], [], at(17.5, -29.6), at(36, 0));
+}
+
+/** Bent over with one hand on a bench: the other arm does the work. */
+const bentOver = { hip: [100, 50], lean: 72, head: -14, leg: flat(106), leg2: flat(90), arm2: { hand: [138, 28.5], bend: -1 } };
+const oneHanded = (start, end) => side(flatBench(124, 184), [{ type: 'dumbbell', at: 'hand' }], { ...bentOver, arm: start }, { ...bentOver, arm: end });
+
+/** Face down on a bench set at 45 degrees, rowing a dumbbell in each hand. */
+function proneRow() {
+  const lying = { hip: [124, 34], lean: -45, head: 6, leg: { foot: [166, 6], toe: 30, short: true, bend: 1 } };
+  const shoulder = add(lying.hip, up(lying.lean), SPINE);
+  // The elbows go out toward the viewer: the forearm hangs under the elbow and the upper arm is seen end-on.
+  return side(restBench(lying.hip, lying.lean, { from: -2, to: 36, posts: [4, 30] }), [{ type: 'dumbbell', at: 'hand' }],
+    { ...lying, arm: { hand: add(shoulder, [0, -34.9]), drop: 180 } },
+    { ...lying, arm: { hand: add(shoulder, [2, -17]), drop: 180 } });
+}
+
+/** Sitting back on a steep bench, arms hanging behind the line of the body. */
+function inclineCurl() {
+  const seated = { hip: [116, 32.8], lean: -30, leg: flat(144) };
+  return side(restBench(seated.hip, seated.lean, { posts: [34], seat: [-4, 18] }), [{ type: 'dumbbell', at: 'hand' }],
+    { ...seated, arm: { upper: -6, fore: 2 } },
+    { ...seated, arm: { upper: -2, fore: 148 } });
+}
+
+/** On the knees, ankles held: the body tips forward in one line from the knees. */
+function nordicCurl() {
+  const at = (lean, head, arm) => ({ knee: [112, 4.6], tilt: lean, lean, head, leg: knelt, arm });
+  return side([{ type: 'mat', from: 74, to: 150 }, { type: 'pad', thin: true, from: [82, 10.2], to: [90, 10.2] }], [],
+    at(5, 0, { upper: 30, fore: 130 }),
+    at(60, -20, { upper: 20, fore: 80 }));
+}
+
+/** On the knees with the hands on a bar that rolls away along the floor. */
+function rollout() {
+  const at = (tilt, lean, x, head) => inHands({ knee: [96, 4.6], tilt, lean, head, leg: knelt }, [x, 9.5], 1);
+  return side([{ type: 'mat', from: 62, to: 120 }], [{ type: 'bar', at: 'bar', plate: 8.5 }],
+    at(-15, 66, 122, -10),
+    at(50, 78, 174, -20));
+}
+
+/** On hands and knees. The hands stay on the floor under the shoulders. */
+const allFours = { knee: [108, 4.6], tilt: 0, lean: 78, head: -12 };
+const onHand = { hand: [139.2, 3.3], bend: -1 };
+
 const HANG_BAR = [118, 128];
 const hanging = (hipY, lean) => ({ hip: [118 - Math.sin(rad(lean)) * 31.5, hipY], lean });
 
@@ -428,10 +647,24 @@ export const FORMS = {
   /* Presses */
   'bench-press': benchPress(),
   'smith-bench-press': benchPress({ smith: true }),
+  'db-bench-press': benchPress({ dumbbell: true }),
+  'close-grip-bench-press': benchPress(),
   'incline-smith-press': inclinePress(),
+  'incline-bench-press': inclinePress({ free: true }),
   'incline-db-press': inclinePress({ dumbbell: true }),
   'smith-shoulder-press': shoulderPress(),
   'db-shoulder-press': shoulderPress({ dumbbell: true }),
+  'overhead-press': overheadPress(),
+  'push-up': pushUp(),
+  'diamond-push-up': pushUp({ hands: 137.5 }),
+  dip: dip(),
+  'cable-fly': {
+    view: 'top',
+    scene: [],
+    hold: [{ type: 'cable', from: [86, 132], at: 'left' }, { type: 'cable', from: [86, 12], at: 'right' }],
+    start: { sweep: 100 },
+    end: { sweep: -20 },
+  },
 
   /* Pulls */
   'seated-cable-row': side(
@@ -455,8 +688,25 @@ export const FORMS = {
     start: { rise: 8.6, grip: [26, 128] },
     end: { rise: 30, grip: [26, 128] },
   },
+  'chin-up': {
+    view: 'front',
+    stance: 'hang',
+    tuck: true,
+    scene: [{ type: 'grip', half: 30, y: 128 }],
+    hold: [],
+    start: { rise: 5.6, grip: [14, 128] },
+    end: { rise: 30, grip: [14, 128] },
+  },
   'landmine-row': bentRow({ landmine: true }),
   'bent-over-row': bentRow(),
+  'inverted-row': invertedRow(),
+  'one-arm-db-row': oneHanded({ hand: [128.5, 25.5], bend: -1 }, { hand: [117, 49], bend: -1 }),
+  'single-arm-cable-row': side(
+    [{ type: 'post', x: 186, top: 106, pulley: [180, 76] }],
+    [{ type: 'cable', from: [180, 76], at: 'hand' }],
+    { hip: [100, STAND - 3], lean: 6, leg: flat(108), leg2: flat(90), arm: { hand: [134, 76], bend: -1 }, arm2: { upper: 6, fore: 20 } },
+    { hip: [100, STAND - 3], lean: 0, leg: flat(108), leg2: flat(90), arm: { hand: [109, 70], bend: -1 }, arm2: { upper: 6, fore: 20 } }),
+  'incline-db-row': proneRow(),
   'face-pull': side(
     [{ type: 'post', x: 186, top: 96, pulley: [180, 86] }],
     [{ type: 'cable', from: [180, 86], at: 'hand' }],
@@ -474,22 +724,63 @@ export const FORMS = {
     [{ type: 'cable', from: [58, 9], at: 'hand' }],
     { hip: [110, STAND - 1.5], lean: 14, leg: flat(122), leg2: flat(100), arm: { upper: 166, fore: -62 } },
     { hip: [110, STAND - 1.5], lean: 14, leg: flat(122), leg2: flat(100), arm: { upper: 166, fore: -196 } }),
+  'lying-triceps-extension': side(
+    flatBench(58, 134),
+    [{ type: 'dumbbell', at: 'hand' }],
+    { hip: [118, 32.8], lean: -90, leg: flat(150), arm: { upper: 188, fore: 190 } },
+    { hip: [118, 32.8], lean: -90, leg: flat(150), arm: { upper: 188, fore: 284 } }),
+  'db-kickback': oneHanded({ upper: -100, fore: 0 }, { upper: -100, fore: -100 }),
   'cable-curl': curl(),
   'rope-hammer-curl': curl(),
+  'barbell-curl': curl({ bar: true }),
   'db-curl': curl({ cable: false }),
   'db-hammer-curl': curl({ cable: false }),
+  'incline-db-curl': inclineCurl(),
+  'concentration-curl': side(
+    flatBench(80, 118),
+    [{ type: 'dumbbell', at: 'hand' }],
+    { hip: [106, 32.8], lean: 48, head: -25, leg: flat(136), leg2: flat(128), arm: { upper: 0, fore: 12 }, arm2: { hand: [131, 33], bend: -1 } },
+    { hip: [106, 32.8], lean: 48, head: -25, leg: flat(136), leg2: flat(128), arm: { upper: 0, fore: 160 }, arm2: { hand: [131, 33], bend: -1 } }),
 
   /* Shoulders */
   'cable-lateral-raise': lateralRaise({ cable: true }),
   'db-lateral-raise': lateralRaise(),
+  'cable-reverse-fly': {
+    view: 'top',
+    scene: [],
+    // The cables cross: each hand holds the one from the far side.
+    hold: [{ type: 'cable', from: [150, 26], at: 'left' }, { type: 'cable', from: [150, 118], at: 'right' }],
+    start: { sweep: -15 },
+    end: { sweep: 95 },
+  },
+  'side-lying-external-rotation': side(
+    [{ type: 'mat', from: 50, to: 190 }],
+    [{ type: 'dumbbell', at: 'hand' }],
+    { hip: [116, 9.4], lean: -93, head: 10, leg: { thigh: 100, shin: 80, toe: 20, short: true }, leg2: { thigh: 88, shin: 88, toe: 20, short: true }, arm: { upper: 96, fore: 72 }, arm2: { upper: -92, fore: -88 } },
+    { hip: [116, 9.4], lean: -93, head: 10, leg: { thigh: 100, shin: 80, toe: 20, short: true }, leg2: { thigh: 88, shin: 88, toe: 20, short: true }, arm: { upper: 96, fore: 172 }, arm2: { upper: -92, fore: -88 } }),
 
   /* Legs */
   'back-squat': squat(),
   'smith-squat': squat({ smith: true }),
+  'front-squat': frontSquat(),
+  'goblet-squat': frontSquat({ goblet: true }),
   'romanian-deadlift': hinge(),
   'db-romanian-deadlift': hinge({ dumbbell: true }),
+  'single-leg-rdl': side(
+    [],
+    [{ type: 'dumbbell', at: 'hand' }],
+    straight({ hip: [108, 54.6], lean: 4, head: 0, leg: flat(110), leg2: { thigh: 6, shin: -18, toe: 90 } }, 3),
+    straight({ hip: [103, 53], lean: 72, head: -28, leg: flat(110), leg2: { thigh: -72, shin: -72, toe: -10 } }, 0)),
+  deadlift: side(
+    [],
+    // Plates of full size, so the bar starts at mid-shin.
+    [{ type: 'bar', at: 'hand', plate: 11.5 }],
+    straight({ hip: [93, 34], lean: 62, head: -28, leg: flat(115) }, -5),
+    straight({ hip: [112, STAND], lean: 2, head: 0, leg: flat(115) }, 4)),
   'smith-split-squat': splitSquat(),
   'db-split-squat': splitSquat({ dumbbell: true }),
+  'bulgarian-split-squat': bulgarianSplitSquat(),
+  'step-up': stepUp(),
   'smith-reverse-lunge': reverseLunge(),
   'db-reverse-lunge': reverseLunge({ dumbbell: true }),
   'smith-calf-raise': side(
@@ -497,6 +788,11 @@ export const FORMS = {
     [{ type: 'bar', at: 'bar' }],
     onBack({ hip: [110, 58.6], lean: 2, leg: { foot: [113, 6.6], toe: 100 } }, [110, 89.4]),
     onBack({ hip: [110, 67], lean: 2, leg: { foot: [113.6, 15.4], toe: 54 } }, [110, 97.8])),
+  'single-leg-calf-raise': side(
+    [{ type: 'block', from: 116, to: 132, top: 5 }, { type: 'strut', from: [136.4, 1], to: [136.4, 112] }],
+    [{ type: 'dumbbell', at: 'hand' }],
+    { hip: [110, 58.6], lean: 2, leg: { foot: [113, 6.6], toe: 100 }, leg2: { thigh: 8, shin: -75, toe: -40 }, arm: hang, arm2: { hand: [133.6, 84], bend: -1 } },
+    { hip: [110, 67], lean: 2, leg: { foot: [113.6, 15.4], toe: 54 }, leg2: { thigh: 8, shin: -75, toe: -40 }, arm: hang, arm2: { hand: [133.6, 84], bend: -1 } }),
   'leg-press': side(
     [{ type: 'mat', from: 58, to: 132 }, { type: 'rail', x: 124 }],
     [{ type: 'plate', at: 'foot' }],
@@ -522,7 +818,38 @@ export const FORMS = {
     { hip: [116, 9.4], lean: -93, head: 10, leg: { thigh: 93, shin: 93, toe: 20, short: true }, leg2: { thigh: 88, shin: 88, toe: 20, short: true }, arm: { upper: 96, fore: 84 }, arm2: { upper: -92, fore: -88 } },
     { hip: [116, 9.4], lean: -93, head: 10, leg: { thigh: 128, shin: 128, toe: 50, short: true }, leg2: { thigh: 88, shin: 88, toe: 20, short: true }, arm: { upper: 96, fore: 84 }, arm2: { upper: -92, fore: -88 } }),
 
+  'nordic-curl': nordicCurl(),
+  'quadruped-hip-extension': side(
+    [{ type: 'mat', from: 66, to: 152 }],
+    [],
+    { ...allFours, arm: onHand, leg: { thigh: 4, shin: -90, toe: -100, short: true }, leg2: knelt },
+    { ...allFours, arm: onHand, leg: { thigh: -92, shin: -180, toe: -100, short: true }, leg2: knelt }),
+
   /* Core */
+  'hanging-leg-raise': side(
+    [{ type: 'beam', at: HANG_BAR }],
+    [],
+    { ...hanging(61.5, 0), leg: { thigh: 3, shin: 0, toe: 70 }, arm: { hand: HANG_BAR, bend: -1 } },
+    { ...hanging(62, -8), leg: { thigh: 92, shin: 90, toe: 160 }, arm: { hand: HANG_BAR, bend: -1 } }),
+  'bicycle-crunch': side(
+    [{ type: 'mat', from: 52, to: 176 }],
+    [],
+    { hip: [116, 9.4], lean: -90, curl: 22, head: 20, leg: { thigh: 200, shin: 95, toe: 170, short: true }, leg2: { thigh: 97, shin: 97, toe: 170, short: true }, arm: { upper: 215, fore: -33 } },
+    { hip: [116, 9.4], lean: -90, curl: 22, head: 20, leg: { thigh: 97, shin: 97, toe: 170, short: true }, leg2: { thigh: 200, shin: 95, toe: 170, short: true }, arm: { upper: 215, fore: -33 } }),
+  'barbell-rollout': rollout(),
+  'mcgill-curl-up': side(
+    [{ type: 'mat', from: 52, to: 176 }],
+    [],
+    { hip: [112, 9.4], lean: -91, curl: 0, head: 8, leg: flat(136), leg2: { thigh: 84.8, shin: 84.8, toe: 170, short: true }, arm: { upper: 88, fore: 82 } },
+    { hip: [112, 9.4], lean: -91, curl: 12, head: 18, leg: flat(136), leg2: { thigh: 84.8, shin: 84.8, toe: 170, short: true }, arm: { upper: 88, fore: 82 } }),
+  plank: plank(),
+  'side-plank': sidePlank(),
+  'copenhagen-plank': copenhagenPlank(),
+  'bird-dog': side(
+    [{ type: 'mat', from: 44, to: 152 }],
+    [],
+    { ...allFours, arm: { upper: 0, fore: 0 }, arm2: onHand, leg: knelt, leg2: { thigh: 4, shin: -90, toe: -100, short: true } },
+    { ...allFours, arm: { upper: 96, fore: 96 }, arm2: onHand, leg: knelt, leg2: { thigh: -90, shin: -90, toe: -20, short: true } }),
   'hanging-knee-raise': side(
     [{ type: 'beam', at: HANG_BAR }],
     [],
@@ -602,7 +929,10 @@ export function formBox(id) {
   return box;
 }
 
-const backdrop = (form, id) => (form.view === 'top' ? [dot('f-pulley', form.hold[0].from, 3.2)] : scenery(form.scene, formBox(id)));
+/** Behind the figure. From above there is no floor to draw: only the pulley each cable comes from. */
+const backdrop = (form, id) => (form.view === 'top'
+  ? form.hold.filter((it) => it.type === 'cable').map((it) => dot('f-pulley', it.from, 3.2))
+  : scenery(form.scene, formBox(id)));
 
 /**
  * Everything to draw for an exercise at `u`: 0 where the repetition starts,
